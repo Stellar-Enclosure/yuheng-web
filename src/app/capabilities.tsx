@@ -10,6 +10,7 @@ export const CapabilityProvider = ({children}: PropsWithChildren) => children
 export const useCapability = (resourceKey: Capability): boolean => {
   const {authorization} = useAuth()
   const permission = usePermission(authorization?.snapshot ?? null, authorization?.binding ?? null)
+  if (authorization?.snapshot.catalogScope.applicationCode !== 'yuheng') return false
   const resource = resources.find(value => value.key === resourceKey)
   return resource ? permission.allows('requirement' in resource ? resource.requirement : {access: resource.access}) : false
 }

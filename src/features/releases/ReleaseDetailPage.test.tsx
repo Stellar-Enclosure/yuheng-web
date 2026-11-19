@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GatewayRelease } from '../../api/types'
+import {exposureApi} from '../../api/exposureApi'
 import { ReleaseDetailPage } from './ReleaseDetailPage'
 
 const mocks = vi.hoisted(() => ({
@@ -35,7 +36,7 @@ const baseRelease = {
   status: 'SUCCESS',
   partialApplied: false,
   validationReport: { valid: true, errors: [], warnings: [] },
-  structuredDiff: { routes: { changed: 1 } },
+  structuredDiff: { routes: { changed: 1 }, exposureCount: 0 },
   changeReason: 'publish orders route',
   createdAt: '2026-08-27T03:00:00Z',
   updatedAt: '2026-08-27T03:01:00Z',
@@ -96,13 +97,15 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
 describe('ReleaseDetailPage evidence state', () => {
-  it('shows both role acknowledgements with independent Tianshu versions', async () => {
+  it('keeps both historical role acknowledgements as audit evidence', async () => {
     mocks.release.mockResolvedValue({
       ...baseRelease,
+      structuredDiff: {},
       attempts: [{
         ...baseRelease.attempts[0],
         targets: [
@@ -116,6 +119,35 @@ describe('ReleaseDetailPage evidence state', () => {
     expect(await screen.findByText('MCP')).toBeInTheDocument()
     expect(screen.getByText('7')).toBeInTheDocument()
     expect(screen.getByText('41')).toBeInTheDocument()
+    expect(screen.getByText('历史记录仅供审计，当前集群状态未知')).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: '创建回滚 Release'})).toBeDisabled()
+  })
+
+  it('opens the current URL control by stable exposure ID and preserves current closure', async () => {
+    const exposureId = '9007199254740993'
+    mocks.release.mockResolvedValue({
+      ...baseRelease, structuredDiff: {exposureCount: 1},
+      exposureOutcomes: [{exposureId, desiredGeneration: '12', observedGeneration: '11',
+        effectiveState: 'CLOSED', result: 'CLOSED_OVERRIDE', errorCode: null}],
+      clusterTargets: [{clusterId: 'k8s-west', kind: 'HTTPRoute', namespace: 'yuheng-routes', name: 'orders',
+        uid: 'uid-1', metadataGeneration: '9007199254740996', resourceVersion: 'rev-7', converged: false}],
+    })
+    const get = vi.spyOn(exposureApi, 'get').mockResolvedValue({
+      etag: '"exposure-9007199254740993-v7"',
+      view: {exposureId, gatewayGroupId: '1', releaseId: '2', routeId: 'orders',
+        url: 'https://public.example.invalid/orders', method: 'POST', desiredState: 'CLOSED', observedState: 'OPEN',
+        desiredGeneration: '12', observedGeneration: '11', reconcileStatus: 'PENDING', contentSha256: 'f'.repeat(64),
+        terminal: false, updatedAt: '2026-11-19T18:00:00.123456Z', kubernetesRoute: null, conditions: [], lastErrorCode: null},
+    })
+    renderPage()
+    expect(await screen.findByText('k8s-west')).toBeInTheDocument()
+    expect(screen.getByText('9007199254740996')).toBeInTheDocument()
+    expect(screen.getByText('尚待证据')).toBeInTheDocument()
+    expect(screen.getByRole('button', {name: '创建回滚 Release'})).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', {name: /expand row/i}))
+    expect(await screen.findByText('https://public.example.invalid/orders')).toBeInTheDocument()
+    expect(screen.getByText('2026-11-19T18:00:00.123456Z')).toBeInTheDocument()
+    expect(get).toHaveBeenCalledWith(exposureId, expect.any(AbortSignal))
   })
 
   it.each(['CREATED', 'VALIDATING', 'READY', 'PUBLISHING', 'SUCCESS', 'SUPERSEDED'])(
@@ -123,7 +155,7 @@ describe('ReleaseDetailPage evidence state', () => {
       mocks.release.mockResolvedValue({ ...baseRelease, status })
       renderPage()
       await screen.findByText('Release release-1')
-      expect(screen.getByRole('button', { name: '使用原 Release 内容和原 Target 重试' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: '重试当前发布' })).toBeDisabled()
       expect(mocks.retryRelease).not.toHaveBeenCalled()
       const rollback = screen.getByRole('button', { name: '创建回滚 Release' })
       if (status === 'SUCCESS') expect(rollback).toBeEnabled()
@@ -135,7 +167,7 @@ describe('ReleaseDetailPage evidence state', () => {
     mocks.release.mockResolvedValue({ ...baseRelease, status })
     renderPage()
     await screen.findByText('Release release-1')
-    expect(screen.getByRole('button', { name: '使用原 Release 内容和原 Target 重试' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '重试当前发布' })).toBeEnabled()
     expect(screen.getByRole('button', { name: '创建回滚 Release' })).toBeDisabled()
   })
 
@@ -158,7 +190,7 @@ describe('ReleaseDetailPage evidence state', () => {
     expect(screen.getByText('FAILED（部分生效）')).toBeInTheDocument()
     expect(screen.queryByText('发布成功')).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '使用原 Release 内容和原 Target 重试' }))
+    fireEvent.click(screen.getByRole('button', { name: '重试当前发布' }))
     await waitFor(() => expect(mocks.retryRelease).toHaveBeenCalledWith('release-1', expect.anything()))
   })
 

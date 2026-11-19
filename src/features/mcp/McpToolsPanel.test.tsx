@@ -101,7 +101,8 @@ describe('McpToolsPanel', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '严格 Override' }))
     expect(screen.getByRole('heading', { name: 'Managed Tool 严格 Override' })).toBeVisible()
-    expect(screen.getByLabelText('MCP Server')).toBeInTheDocument()
+    expect(screen.queryByLabelText('MCP Server')).not.toBeInTheDocument()
+    expect(mocks.mcpServers).not.toHaveBeenCalled()
     expect(screen.getByLabelText('追加权限')).toBeInTheDocument()
     expect(screen.getByLabelText('最低风险')).toBeInTheDocument()
     expect(screen.queryByLabelText('Operation')).not.toBeInTheDocument()

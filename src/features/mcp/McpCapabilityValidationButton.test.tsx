@@ -1,38 +1,21 @@
-import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
-import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
-import type {McpCapabilityPlural} from '../../api/types'
-import {McpCapabilityValidationButton} from './McpCapabilityValidationButton'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, it, vi } from 'vitest'
+import { McpCapabilityValidationButton } from './McpCapabilityValidationButton'
 
-const mocks = vi.hoisted(() => ({validateMcpCapability: vi.fn()}))
+const mocks = vi.hoisted(() => ({ validate: vi.fn() }))
+vi.mock('../../api/gatewayApi', () => ({ gatewayApi: { validateDraft: mocks.validate } }))
+vi.mock('../../app/capabilities', () => ({ useCapability: () => false }))
+afterEach(cleanup)
 
-vi.mock('../../api/gatewayApi', () => ({
-  gatewayApi: {validateMcpCapability: mocks.validateMcpCapability},
-}))
-vi.mock('../../app/capabilities', () => ({useCapability: () => true}))
-
-beforeEach(() => {
-  mocks.validateMcpCapability.mockReset().mockResolvedValue({
-    valid: false,
-    findings: [{code: 'INVALID', path: '$.name', message: '名称无效'}],
-  })
-})
-
-afterEach(() => {
-  cleanup()
-})
-
-describe('McpCapabilityValidationButton', () => {
-  it('posts the exact capability validation request and displays findings', async () => {
-    render(
-      <QueryClientProvider client={new QueryClient({defaultOptions: {mutations: {retry: false}}})}>
-        <McpCapabilityValidationButton plural={'prompts' satisfies McpCapabilityPlural} capabilityId="p-1" gatewayGroupId="g-1" />
-      </QueryClientProvider>,
-    )
-
-    fireEvent.click(screen.getByRole('button', {name: /校\s*验/}))
-
-    await waitFor(() => expect(mocks.validateMcpCapability).toHaveBeenCalledWith('prompts', 'p-1', 'g-1'))
-    expect(await screen.findByText(/INVALID.*名称无效/)).toBeInTheDocument()
-  })
+it('keeps the access validation action unavailable without the read capability', () => {
+  const showResult = vi.fn()
+  render(<QueryClientProvider client={new QueryClient()}>
+    <McpCapabilityValidationButton gatewayGroupId="group-1" onValidated={showResult} />
+  </QueryClientProvider>)
+  const validate = screen.getByRole('button', {name: '校验接入草稿'})
+  expect(validate).toBeDisabled()
+  fireEvent.click(validate)
+  expect(mocks.validate).not.toHaveBeenCalled()
+  expect(showResult).not.toHaveBeenCalled()
 })

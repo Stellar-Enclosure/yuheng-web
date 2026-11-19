@@ -8,17 +8,23 @@ React management console for Yuheng gateways, API definitions, releases, MCP and
 
 | Area | Routes and function |
 |---|---|
-| Overview and providers | `/dashboard`, `/providers`: gateway/runtime summaries and registered provider projections. |
+| Overview | `/dashboard`: management summaries. |
 | Gateway groups | `/yuheng-groups` and group detail pages: inspect groups, edit route/policy drafts, validate changes and inspect releases. |
 | API governance | `/applications`, `/interface-catalog`, `/operations/:operationId`, `/openapi-sync`: applications/credentials, interface definitions, operation details and synchronization state. |
 | Release management | Group release/history/detail routes: compare revisions, inspect publication results, retry and roll back. |
-| MCP | `/mcp/servers`, `/mcp/servers/:serverId`, `/mcp/remote-providers`: server workbench, tools/resources/prompts and remote-provider management. |
+| MCP | `/mcp/servers`, `/mcp/servers/:groupId/:serverId`: Pinned Tianshu SI versions, API-to-tool mappings, and access publication. Tasks and approvals use the MCP execution Resource. |
 | LLM | `/llm/configuration`: configure model channels and model policies. |
 | Observability | `/observability/traces`, `/audit`: trace queries and management audit. |
 
-See [route definitions](src/app/App.tsx), [feature modules](src/features/) and [typed API clients](src/api/). The console calls [Yuheng Admin](https://github.com/Stellar-Enclosure/yuheng-service), not Provider endpoints or the gateway data plane directly. Knowledge/Wiki pages are owned by [yaoguang-web](https://github.com/Stellar-Enclosure/yaoguang-web).
+See [route definitions](src/app/App.tsx), [feature modules](src/features/) and [typed API clients](src/api/). The console manages access through Yuheng Admin. Tianshu owns MCP definitions and the MCP execution service owns runtime tasks and approvals. [Yuheng Admin](https://github.com/Stellar-Enclosure/yuheng-service) Knowledge/Wiki pages are owned by [yaoguang-web](https://github.com/Stellar-Enclosure/yaoguang-web).
 
-Authentication uses Edge registration `edge-yuheng`, BFF sessions and `/api/v1/auth/bootstrap`. General management pages require `yuheng:read`; MCP adds its own read capability, while LLM configuration has its independent `yuheng:llm:read` route branch. The current bootstrap endpoint itself still requires `yuheng:read`, so the LLM route guard alone does not grant console access. Backend authorization remains authoritative. The SPA can be mounted by the portal with `VITE_BASE_PATH`; a frontend build does not verify live release propagation or routing.
+Use PUBLIC OAuth with S256 PKCE. The console keeps short-lived, Resource-scoped Bearer grants in memory and sends business requests directly to the approved HTTPS API.
+
+## Browser authorization and static deployment
+
+Set `VITE_YUHENG_OAUTH_CONFIG` at build time. Its JSON fields are `webOrigin`, `activeResource` and `workspaces`. Configure the approved primary registration under `workspaces.yuheng`. Optional `workspaces.yaoguang`, `workspaces.mcp-runtime` and `workspaces.tianshu` use distinct Resource identifiers and API bases. The console matches secondary grants to the current issuer, tenant and subject before sending a request. Each entry binds `id`, `issuer`, `tenantId`, `clientId`, `resource`, `apiBaseUrl`, `scopes`, `authorizationEndpoint`, `tokenEndpoint`, `jwksUri`, `browserBound`, `redirectUri`, and optional `popupRedirectUri`. The active registration is a Yuheng registration ID. Configure popup URIs for the execution and Tianshu registrations. The Tianshu registration requests `TIANSHU_SI_READ`. An optional `tianshuConsoleUrl` supplies the approved HTTPS base for links to the SI catalog and resource detail. End the base with `/`.
+
+Set `VITE_BASE_PATH` at build time and set `APP_BASE_PATH` to the same prefix in the container. Register exact `/auth/oidc/callback/<id>` and optional `/auth/oidc/popup/<id>` under that prefix. A blocked embedded login offers the approved standalone entry. Set `VITE_PERMISSION_NAMESPACE` and `VITE_PERMISSION_ENVIRONMENT` to the deployed permission catalog scope. The Resource API must expose `ETag` and `Retry-After` to the browser through CORS for URL state workflows.
 
 ## Build and test
 
@@ -53,6 +59,12 @@ npm run build
 ```
 
 Deploy the resulting `dist/` directory as static application assets. Before the first SDK publication, use the Build section's local consumer verification instead of `npm ci` against the public registry. These commands do not start a server.
+
+## Browser regression
+
+`npm run e2e` starts Vite on `127.0.0.1:4173`. Chromium exercises synthetic HTTPS origins, PUBLIC Code/S256 and separate API Resource tokens. The suite scripts Yuheng URL acceptance and observations, Tianshu version selection, and MCP task and approval requests.
+
+Use `npm run e2e -- --config=playwright.integration.config.ts --list` to discover the deployed Cilium browser check. Run it only with approved isolated deployment inputs, `XINGYUAN_ISOLATED_INTEGRATION=true` and `XINGYUAN_CILIUM_BROWSER_MANIFEST` pointing to the owner-only manifest. The manifest supplies `schemaVersion: 1`, `webUrl` ending in `/dashboard`, `apiBaseUrl`, `issuer`, `tenantId`, `clientId`, `resource`, `callbackUrl`, `scopes`, and an isolated `username` and `passwordFile` under the manifest directory. The browser uses its normal TLS trust store. The original Xingyuan manifest continues to select historical integration and CLI verification.
 
 ## Compatibility and publication
 

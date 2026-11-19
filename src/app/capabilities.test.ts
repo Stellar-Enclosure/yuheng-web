@@ -23,4 +23,21 @@ describe('resource permission guards', () => {
     current.authorization = {...valid, snapshot: {...valid.snapshot, snapshotExpiresAt: '2020-01-01T00:00:00Z'}}
     expect(renderHook(() => useCapability('yuheng.app.console')).result.current).toBe(false)
   })
+  it.each([
+    {codes: ['yuheng:read'], change: false, reopen: false, mapping: false},
+    {codes: ['yuheng:exposures:reopen'], change: false, reopen: false, mapping: false},
+    {codes: ['yuheng:exposures:write', 'yuheng:mcp:write'], change: true, reopen: false, mapping: false},
+    {codes: ['yuheng:exposures:write', 'yuheng:exposures:reopen', 'yuheng:drafts:write', 'yuheng:mcp:write'], change: true, reopen: true, mapping: true},
+  ])('requires the exact capability combination for $codes', ({codes, change, reopen, mapping}) => {
+    current.authorization = authorizationFixture('yuheng', codes)
+    expect(renderHook(() => useCapability('yuheng.button.ReleaseDetailPage.canChangeExposure')).result.current).toBe(change)
+    expect(renderHook(() => useCapability('yuheng.button.ReleaseDetailPage.canReopenExposure')).result.current).toBe(reopen)
+    expect(renderHook(() => useCapability('yuheng.button.McpServerWorkbenchPage.canWriteMapping')).result.current).toBe(mapping)
+  })
+
+  it('rejects a separate Resource snapshot even if it contains the same permission strings', () => {
+    current.authorization = authorizationFixture('mcp-runtime', ['yuheng:drafts:write', 'yuheng:mcp:write'])
+    expect(renderHook(() => useCapability('yuheng.button.McpServerWorkbenchPage.canWriteMapping')).result.current).toBe(false)
+  })
+
 })

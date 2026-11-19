@@ -1,43 +1,8 @@
-import {expect, type Page, type Route, test} from '@playwright/test'
+import {expect, type Page, test} from '@playwright/test'
+
+import { adminOrigin, installPublicOAuth, replyJson as json, signIn } from './support/public-oauth'
 
 const prefix = `e2e-${Date.now()}`
-const allCapabilities = [
-  'yuheng:read',
-  'yuheng:groups:write',
-  'yuheng:applications:write',
-  'yuheng:credentials:write',
-  'yuheng:catalog:write',
-  'yuheng:drafts:write',
-  'yuheng:releases:write',
-]
-
-const json = (route: Route, body: unknown, status = 200) =>
-  route.fulfill({
-    status,
-    contentType: 'application/json',
-    body: JSON.stringify(body),
-  })
-
-const authorization = (permissions = allCapabilities) => ({
-    user: {
-        id: `${prefix}-user`,
-        tenantId: 'default',
-        identitySub: `${prefix}-actor`,
-        status: 'ACTIVE',
-    },
-    activeRoleContexts: [],
-    permissions,
-    apps: [],
-    menus: [],
-    routes: [],
-    actions: [],
-    fieldPolicies: {},
-    defaultApplicationCode: null,
-    defaultRoute: null,
-    authVersion: 1,
-    policyVersion: 1,
-})
-
 const group = {
   id: `${prefix}-group-id`,
   gatewayGroupCode: `${prefix}-group`,
@@ -169,7 +134,7 @@ const rpcOperation = {
 const emptyDraft = {
   gatewayGroupId: group.id,
   revision: 1,
-  status: 'EDITING',
+  status: 'EDITABLE',
   routes: [],
   policies: [],
   updatedAt: '2026-07-25T00:00:00Z',
@@ -182,7 +147,10 @@ const release = {
   status: 'SUCCESS',
   partialApplied: false,
   validationReport: { valid: true, errors: [], warnings: [] },
-  structuredDiff: {},
+  structuredDiff: {exposureCount: 1},
+  exposureOutcomes: [{exposureId: '1001', desiredGeneration: '9', observedGeneration: '9', effectiveState: 'OPEN', result: 'APPLIED'}],
+  clusterTargets: [{clusterId: 'cluster-local', kind: 'HTTPRoute', namespace: 'yuheng-routes', name: 'orders',
+    metadataGeneration: '11', resourceVersion: '12', converged: true}],
   changeReason: 'E2E publish',
   changeId: `${prefix}-change`,
   createdAt: '2026-07-25T00:00:00Z',
@@ -203,15 +171,6 @@ const release = {
   }],
 }
 
-const authenticate = async (
-  page: Page,
-  permissions = allCapabilities,
-) => {
-  await page.route('**/api/v1/auth/bootstrap', (route) => json(route, authorization(permissions)))
-  await page.route('**/bff/csrf', (route) => json(route, {headerName: 'X-CSRF-TOKEN', token: 'csrf-fixture'}))
-  await page.route('**/bff/logout', (route) => route.fulfill({status: 204}))
-}
-
 const installReadFixtures = async (page: Page) => {
   await page.route('**/api/v1/yuheng/admin/scopes', (route) => json(route, [{
     bindingId: `${prefix}-scope`,
@@ -222,50 +181,10 @@ const installReadFixtures = async (page: Page) => {
     namespace: 'default',
     connected: true,
   }]))
-  await page.route('**/api/v1/yuheng/admin/dashboard**', (route) => json(route, {
-    gatewayGroups: 1,
-    readyEngines: 2,
-    totalEngines: 2,
-    inconsistentGroups: 0,
-    activeProviders: 1,
-    abnormalProviders: 0,
-    releaseSuccessRate: 1,
-    requestSeries: [],
-    protocolCalls: [],
-  }))
   await page.route('**/api/v1/yuheng/admin/yuheng-groups*', (route) =>
     json(route, [group]))
   await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}`, (route) =>
     json(route, group))
-  await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}/engine-nodes`, (route) =>
-    json(route, {
-      value: [{
-        appCode: 'yuheng',
-        env: 'dev',
-        namespace: 'default',
-        instanceId: 'engine-1',
-        leaseId: 'lease-1',
-        leaseRole: 'CONFIG_CLIENT',
-        status: 'READY',
-        registeredAt: '2026-07-25T00:00:00Z',
-        lastHeartbeatAt: '2026-07-25T00:00:01Z',
-        expireAt: '2099-01-01T00:00:00Z',
-      }],
-      observedAt: '2026-07-25T00:00:01Z',
-      source: 'TIANSHU_CONFIG_CLIENT',
-      stale: false,
-    }))
-  await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}/runtime-consistency`, (route) =>
-    json(route, {
-      targetReleaseId: release.releaseId,
-      targetReleaseStatus: 'SUCCESS',
-      engineNodeCount: 2,
-      readyEngineNodeCount: 2,
-      consistent: true,
-      observedAt: '2026-07-25T00:00:01Z',
-      source: 'TIANSHU_CONFIG_CLIENT',
-      stale: false,
-    }))
   await page.route('**/api/v1/yuheng/admin/applications*', (route) =>
     json(route, [application]))
   await page.route('**/api/v1/yuheng/admin/openapi/sync-states*', (route) =>
@@ -326,82 +245,56 @@ const installReadFixtures = async (page: Page) => {
       route.request().method() === 'POST' ? 201 : 200))
   await page.route(`**/api/v1/yuheng/admin/releases/${release.releaseId}`, (route) =>
     json(route, release))
-  await page.route('**/api/v1/yuheng/admin/providers/instances*', (route) =>
-    json(route, {
-      value: [{
-        serviceKey: 'HTTP_PROVIDER:HTTP:orders::',
-        protocol: 'HTTP',
-        serviceName: 'orders',
-        group: 'default',
-        version: '1.0.0',
-        instanceId: 'provider-1',
-        leaseId: 'provider-lease-1',
-        host: 'provider',
-        port: 8080,
-        status: 'REGISTERED',
-        expireAt: '2099-01-01T00:00:00Z',
-        observedAt: '2026-07-25T00:00:01Z',
-      }],
-      observedAt: '2026-07-25T00:00:01Z',
-      source: 'TIANSHU_SERVICE_REGISTRY',
-      stale: false,
-    }))
   await page.route('**/api/v1/yuheng/admin/observability/traces*', (route) =>
     json(route, { items: [], page: 0, size: 20, total: 0 }))
   await page.route('**/api/v1/yuheng/admin/audit*', (route) =>
     json(route, { items: [], page: 0, size: 20, total: 0 }))
 }
 
-test('login, logout and a later 401 clear the browser session', async ({ page }) => {
-  let loggedIn = false
-  await page.route('**/oauth2/authorization/edge-ui', async (route) => {
-    loggedIn = true
-    await route.fulfill({status: 200, contentType: 'text/html', body: '<html>OIDC fixture</html>'})
-  })
-  await page.route('**/bff/csrf', (route) => json(route, {headerName: 'X-CSRF-TOKEN', token: 'csrf-fixture'}))
-  await page.route('**/bff/logout', async (route) => {
-    loggedIn = false
-    await route.fulfill({status: 204})
-  })
-  await page.route('**/api/v1/auth/bootstrap', (route) =>
-    loggedIn ? json(route, authorization()) : json(route, {code: 'AUTHENTICATION_REQUIRED'}, 401))
+test('direct PKCE login and local logout use the Resource and no Edge path', async ({ page }) => {
+  const identity = await installPublicOAuth(page)
   await installReadFixtures(page)
-  await page.goto('/dashboard?bizCode=e2e&appCode=' + application.applicationCode + '&env=dev&namespace=default')
-  await expect(page.getByRole('heading', { name: 'Yuheng Admin' })).toBeVisible()
-  await page.getByRole('button', { name: '使用统一身份登录' }).click()
-  await expect(page).toHaveURL(/\/oauth2\/authorization\/edge-ui$/)
-  await page.goto('/dashboard?bizCode=e2e&appCode=' + application.applicationCode + '&env=dev&namespace=default')
-  await expect(page.getByText('Yuheng E2E')).toBeVisible()
+  await signIn(page, '/dashboard')
+  await expect(page.getByRole('heading', {name: '接入总览'})).toBeVisible()
+  await page.getByRole('button', {name: 'User Menu'}).click()
+  await page.getByText('退出玉衡', {exact: true}).click()
+  await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible()
+  expect(identity.requests).toContain('/api/v1/authorization/effective-permissions')
+  expect(identity.forbidden).toEqual([])
+})
 
-  await page.getByRole('button', {name: '退出'}).click()
-  await expect(page.getByRole('heading', { name: 'Yuheng Admin' })).toBeVisible()
-  await page.goto('/dashboard?bizCode=e2e&appCode=' + application.applicationCode + '&env=dev&namespace=default')
-  await expect(page.getByRole('heading', {name: 'Yuheng Admin'})).toBeVisible()
+for (const badClaim of ['audience', 'tenant', 'expired'] as const) {
+  test(`rejects signed ${badClaim} mismatch before using a business Resource`, async ({ page }) => {
+    const identity = await installPublicOAuth(page, {badClaim})
+    await page.goto('/dashboard')
+    await page.getByRole('button', {name: '使用统一身份登录'}).click()
+    await expect(page.getByText('统一身份回调失败')).toBeVisible()
+    expect(identity.requests).toEqual([])
+    expect(identity.forbidden).toEqual([])
+  })
+}
+
+test('current server capabilities hide mutations and a later 401 clears the context', async ({ page }) => {
+  await installPublicOAuth(page, {permissionCodes: ['yuheng:read']})
+  await installReadFixtures(page)
+  await signIn(page, '/yuheng-groups')
+  await expect(page.getByRole('button', { name: '新建 Yuheng Group' })).toBeDisabled()
+  await page.route(adminOrigin + '/api/v1/yuheng/admin/applications**', route => json(route, {code: 'AUTHENTICATION_REQUIRED'}, 401))
+  await page.goto('/applications')
+  await page.getByRole('button', {name: '使用统一身份登录'}).click()
   await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible()
 })
 
-test('server capabilities hide mutations and missing read renders 403', async ({ page }) => {
-  await authenticate(page, ['yuheng:read'])
-  await installReadFixtures(page)
-  await page.goto('/yuheng-groups')
-  await expect(page.getByRole('button', { name: '新建 Yuheng Group' })).toBeDisabled()
-
-    await page.unroute('**/api/v1/auth/bootstrap')
-    await page.route('**/api/v1/auth/bootstrap', (route) => json(route, authorization([])))
-  await page.reload()
-  await expect(page.getByText('当前账号缺少 yuheng:read 能力')).toBeVisible()
-})
-
 test('yuheng group create, edit and disable use management APIs', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   const create = page.waitForRequest((request) =>
     request.url().endsWith('/yuheng-groups') && request.method() === 'POST')
-  await page.route('**/api/v1/yuheng/admin/yuheng-groups', (route) =>
-    json(route, group, 201))
+  await page.route(adminOrigin + '/api/v1/yuheng/admin/yuheng-groups', route =>
+    route.request().method() === 'POST' ? json(route, group, 201) : json(route, [group]))
   await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}/disable`, (route) =>
     json(route, { ...group, enabled: false }))
-  await page.goto('/yuheng-groups')
+  await signIn(page, '/yuheng-groups')
   await page.getByRole('button', { name: '新建 Yuheng Group' }).click()
   await page.getByLabel('Group Code').fill(`${prefix}-new-group`)
   await page.getByLabel('名称').fill('New E2E Group')
@@ -414,7 +307,7 @@ test('yuheng group create, edit and disable use management APIs', async ({ page 
 })
 
 test('application and credential lifecycle never re-displays old secrets', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   await page.route(`**/api/v1/yuheng/admin/applications/${application.id}/credentials`, (route) =>
     json(route, route.request().method() === 'POST' ? {
@@ -424,7 +317,7 @@ test('application and credential lifecycle never re-displays old secrets', async
       status: 'ACTIVE',
       validFrom: '2026-07-25T00:00:00Z',
     } : []))
-  await page.goto('/applications')
+  await signIn(page, '/applications')
   await page.getByRole('button', { name: 'Credential' }).click()
   await page.getByRole('button', { name: '签发 Credential' }).click()
   await expect(page.getByText('Secret 只显示一次')).toBeVisible()
@@ -433,49 +326,49 @@ test('application and credential lifecycle never re-displays old secrets', async
 })
 
 test('OpenAPI sync groups show aggregate failure and stay separate from routes', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
 
-  await page.goto('/applications')
+  await signIn(page, '/applications')
   await expect(page.getByText('E2E Application')).toBeVisible()
   await expect(page.getByText('INCONSISTENT_BUILD')).toBeVisible()
   await expect(page.getByText('Aggregate · set 未完成')).toBeVisible()
   await page.getByRole('button', {
     name: '展开 OpenAPI Groups E2E Application',
   }).click()
-  await expect(page.getByText('inventory')).toBeVisible()
+  await expect(page.getByText('inventory', {exact: true})).toBeVisible()
   await expect(page.getByText('YUHENG_OPENAPI_GROUP_DRIFT')).toBeVisible()
 
-  await page.goto(`/operations/${openApiOperation.id}`)
+  await signIn(page, `/operations/${openApiOperation.id}`)
   await expect(page.getByText('GET /orders/{id}')).toBeVisible()
   await page.getByRole('tab', { name: 'OpenAPI' }).click()
   await expect(page.getByText('OpenAPI Group')).toBeVisible()
-  await expect(page.getByText('getOrder')).toBeVisible()
+  await expect(page.getByText('getOrder', {exact: true})).toBeVisible()
   await expect(page.getByRole('button', { name: '复制 OpenAPI Operation' })).toBeVisible()
   await expect(page.getByRole('button', { name: '下载完整 OpenAPI 文档' })).toBeVisible()
 
-  await page.goto(`/applications/${application.id}/catalog`)
+  await signIn(page, `/applications/${application.id}/catalog`)
   await expect(page.getByText('Orders OpenAPI')).toBeVisible()
 
-  await page.goto(`/operations/${rpcOperation.id}`)
-  await expect(page.getByText('RPC_DESCRIPTOR')).toBeVisible()
+  await signIn(page, `/operations/${rpcOperation.id}`)
+  await expect(page.getByText('RPC_DESCRIPTOR', {exact: true})).toBeVisible()
   await expect(page.getByText('当前 Operation 没有 OpenAPI source')).toBeVisible()
   await expect(page.getByRole('tab', { name: 'OpenAPI' })).toHaveCount(0)
 
-  await page.goto(`/yuheng-groups/${group.id}/draft/routes`)
-  await expect(page.getByText('Route ID')).toBeVisible()
+  await signIn(page, `/yuheng-groups/${group.id}/draft/routes`)
+  await expect(page.getByRole('columnheader', {name: 'Route ID', exact: true})).toBeVisible()
   await expect(page.getByText('route-auto')).toHaveCount(0)
 })
 
 test('manual three-level catalog and operation use structured forms', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   await page.route('**/manual-interface-groups', (route) => json(route, { id: 'group-2' }, 201))
   const operation = page.waitForRequest((request) =>
     request.url().includes('/manual-operations') && request.method() === 'POST')
   await page.route('**/manual-operations', (route) =>
     json(route, { operation: { id: 'operation-1' }, definitions: [] }, 201))
-  await page.goto('/interface-catalog')
+  await signIn(page, '/interface-catalog')
   await page.getByRole('button', { name: '新建 Operation' }).click()
   await page.getByLabel('接口组').click()
   await page.getByText('sales / order / order-controller').click()
@@ -489,8 +382,8 @@ test('manual three-level catalog and operation use structured forms', async ({ p
   })
 })
 
-test('draft route supports structured editing and confirmed deletion', async ({ page }) => {
-  await authenticate(page)
+test('draft route writes the Cilium match with the current expected revision', async ({ page }) => {
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   const draft = {
     ...emptyDraft,
@@ -498,10 +391,10 @@ test('draft route supports structured editing and confirmed deletion', async ({ 
       routeId: 'route-1',
       operationId: 'operation-1',
       content: {
-        host: 'orders.internal',
+        host: 'orders.example.invalid',
         httpMethod: 'GET',
         pathPattern: '/orders',
-        accessZones: ['INTERNAL'],
+        accessZones: ['PUBLIC'],
         priority: 0,
       },
       enabled: true,
@@ -513,26 +406,27 @@ test('draft route supports structured editing and confirmed deletion', async ({ 
   await page.route('**/draft/routes/route-1', (route) =>
     json(route, { revision: 2, resourceId: 'route-1', replayed: false }))
   await page.route('**/api/v1/yuheng/admin/operations/operation-1', (route) => json(route, {
-    operation: { protocol: 'HTTP', externalAccessible: false },
+    operation: { protocol: 'HTTP', externalAccessible: true },
     definitions: [],
   }))
-  await page.goto(`/yuheng-groups/${group.id}/draft/routes`)
+  await signIn(page, `/yuheng-groups/${group.id}/draft/routes`)
   await page.getByRole('button', { name: /编\s*辑/ }).click()
-  await page.getByLabel('Path Pattern').fill('/orders/{id}')
+  await page.getByLabel('Path Pattern').fill('/orders/one')
   const update = page.waitForRequest((request) =>
     request.url().endsWith('/draft/routes/route-1') && request.method() === 'PUT')
   await page.getByRole('button', { name: /确\s*定/ }).click()
-  expect((await update).postDataJSON().content.pathPattern).toBe('/orders/{id}')
+  expect((await update).postDataJSON()).toMatchObject({expectedRevision: 1, content: {pathPattern: '/orders/one', pathMatchType: 'EXACT'}})
+  expect((await update).postDataJSON().content).not.toHaveProperty('transportPolicy')
 })
 
 test('policy edit and delete preserve revision controls', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   const draft = {
     ...emptyDraft,
     policies: [{
       policyId: 'policy-1',
-      policyType: 'RATE_LIMIT',
+      policyType: 'SECURITY',
       policyScope: 'ROUTE',
       content: { permitsPerSecond: 100 },
       enabled: true,
@@ -545,7 +439,7 @@ test('policy edit and delete preserve revision controls', async ({ page }) => {
     request.url().endsWith('/draft/policies/policy-1') && request.method() === 'DELETE')
   await page.route('**/draft/policies/policy-1', (route) =>
     json(route, { revision: 2, resourceId: 'policy-1', replayed: false }))
-  await page.goto(`/yuheng-groups/${group.id}/draft/policies`)
+  await signIn(page, `/yuheng-groups/${group.id}/draft/policies`)
   await page.getByRole('button', { name: /删\s*除/ }).click()
   await page.getByRole('button', { name: '确 定' }).click()
   expect((await deletion).postDataJSON()).toMatchObject({
@@ -555,14 +449,14 @@ test('policy edit and delete preserve revision controls', async ({ page }) => {
 })
 
 test('draft validation and publish create a release', async ({ page }) => {
-  await authenticate(page)
+  await installPublicOAuth(page)
   await installReadFixtures(page)
   await page.route('**/draft/validate', (route) =>
     json(route, { valid: true, errors: [], warnings: [] }))
   const publish = page.waitForRequest((request) =>
     request.url().endsWith(`/yuheng-groups/${group.id}/releases`)
       && request.method() === 'POST')
-  await page.goto(`/yuheng-groups/${group.id}/releases`)
+  await signIn(page, `/yuheng-groups/${group.id}/releases`)
   await page.getByRole('button', { name: '校验并发布' }).click()
   await page.getByRole('dialog', { name: '发布确认' }).locator('textarea').fill('E2E publish')
   await page.getByRole('button', { name: /确\s*定/ }).click()
@@ -572,26 +466,21 @@ test('draft validation and publish create a release', async ({ page }) => {
   })
 })
 
-test('release targets and group consistency expose every engine', async ({ page }) => {
-  await authenticate(page)
+test('release targets and group overview display current Cilium evidence', async ({ page }) => {
+  await installPublicOAuth(page)
   await installReadFixtures(page)
-  await page.goto(`/yuheng-groups/${group.id}/overview`)
-  await expect(page.getByText('2 / 2')).toBeVisible()
-  await page.goto(`/yuheng-groups/${group.id}/releases/${release.releaseId}`)
-  await expect(page.getByText('engine-1')).toBeVisible()
-  await expect(page.getByText('lease-1')).toBeVisible()
+  await signIn(page, `/yuheng-groups/${group.id}/overview`)
+  await expect(page.getByText('发布目标已取得对应集群证据')).toBeVisible()
+  await page.getByRole('link', {name: `Release ${release.releaseId}`}).click()
+  await expect(page.getByText('cluster-local')).toBeVisible()
+  await expect(page.getByText('HTTPRoute yuheng-routes/orders', {exact: true})).toBeVisible()
 })
 
-test('provider, trace and audit queries are available without excluded products', async ({ page }) => {
-  await authenticate(page)
+test('trace and audit views support direct business traffic summaries', async ({ page }) => {
+  await installPublicOAuth(page)
   await installReadFixtures(page)
-  await page.goto('/providers?bizCode=e2e&appCode=' + application.applicationCode + '&env=dev&namespace=default')
-  await expect(page.getByText('provider-1')).toBeVisible()
-  await page.goto('/observability/traces?env=dev&namespace=default')
-  await expect(page.getByRole('heading', { name: '调用观测' })).toBeVisible()
-  await page.goto('/audit?env=dev&namespace=default')
-  await expect(page.getByRole('heading', { name: '审计日志' })).toBeVisible()
-  await expect(page.getByText('Nginx')).toHaveCount(0)
-  await expect(page.getByText('Nacos')).toHaveCount(0)
-  await expect(page.getByText('Dubbo')).toHaveCount(0)
+  await signIn(page, '/observability/traces')
+  await expect(page.getByRole('heading', {name: '调用观测'})).toBeVisible()
+  await signIn(page, '/audit')
+  await expect(page.getByRole('heading', {name: '审计日志'})).toBeVisible()
 })

@@ -1,143 +1,76 @@
-vi.mock('../../permissions/FieldCatalog', () => ({useWritableFields: () => true}))
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpServersPage } from './McpServersPage'
 
-const scope = {
-  bizCode: 'retail',
-  namespace: 'ops',
-  env: 'local',
-  appCode: 'order',
-}
-
 const mocks = vi.hoisted(() => ({
-  groups: vi.fn(),
-  draft: vi.fn(),
-  mcpServers: vi.fn(),
-  createMcpServer: vi.fn(),
-  navigate: vi.fn(),
+  groups: vi.fn(), draft: vi.fn(), mcpServers: vi.fn(), catalog: vi.fn(),
+  actor: { issuer: 'https://issuer.example.invalid', subject: 'user-1', tenantId: '1001' },
+  authorized: false,
 }))
-
 vi.mock('../../api/gatewayApi', () => ({
-  gatewayApi: {
-    groups: mocks.groups,
-    draft: mocks.draft,
-    mcpServers: mocks.mcpServers,
-    createMcpServer: mocks.createMcpServer,
-  },
+  tianshuCatalogReadScope: 'tianshu:read',
+  gatewayApi: { groups: mocks.groups, draft: mocks.draft, mcpServers: mocks.mcpServers, tianshuMcpCatalog: mocks.catalog },
 }))
-
+vi.mock('../../auth/AuthContext', () => ({
+  useTianshuCatalogGrant: () => ({ actor: mocks.actor, epoch: 2, hasScope: () => mocks.authorized, configured: true }),
+}))
+vi.mock('../../auth/authTransport', () => ({ tianshuConsoleLink: () => undefined }))
+vi.mock('../../permissions/FieldCatalog', () => ({ useWritableFields: () => true }))
+vi.mock('../../app/capabilities', () => ({ useCapability: () => true }))
 vi.mock('../../hooks/useGatewayScopeBindings', () => ({
   useGatewayScopeBindings: () => ({ data: [], isLoading: false, error: null, refetch: vi.fn() }),
 }))
-vi.mock('../../app/capabilities', () => ({ useCapability: () => true }))
-vi.mock('react-router-dom', async (importOriginal) => ({
-  ...await importOriginal<typeof import('react-router-dom')>(),
-  useNavigate: () => mocks.navigate,
-}))
 
-vi.mock('antd', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('antd')>()
-  return {
-    ...actual,
-    Modal: ({ children, onOk, open, title }: {
-      children?: ReactNode
-      onOk?: () => void
-      open?: boolean
-      title?: ReactNode
-    }) => open ? (
-      <section aria-label={String(title)}>
-        <h2>{title}</h2>
-        {children}
-        <button type="button" onClick={onOk}>OK</button>
-      </section>
-    ) : null,
-    message: { success: vi.fn() },
-  }
-})
-
+const digest = 'a'.repeat(64)
+const pinnedId = '9007199254740993'
+const binding = {
+  resourceId: pinnedId, versionId: '9007199254740994', versionNo: '3', digestSha256: digest,
+  bizCode: 'retail', namespaceCode: 'ops', envCode: 'local', ownerAppCode: 'order', resourceKey: 'order-mcp',
+}
+const group = { id: 'group-1', gatewayGroupCode: 'local', displayName: 'Retail Local', env: 'local', namespace: 'ops' }
 const renderPage = () => render(
-  <QueryClientProvider client={new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })}>
-    <MemoryRouter initialEntries={['/mcp/servers']}>
-      <McpServersPage />
-    </MemoryRouter>
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <MemoryRouter initialEntries={['/mcp/servers']}><McpServersPage /></MemoryRouter>
   </QueryClientProvider>,
 )
 
 beforeEach(() => {
-  vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
-    matches: false,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-    dispatchEvent: vi.fn(),
-  })))
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  })
-  mocks.groups.mockReset().mockResolvedValue([{
-    ...scope,
-    id: 'group-1',
-    gatewayGroupCode: 'retail-local',
-    displayName: 'Retail Local',
-    enabled: true,
-    revision: 1,
-  }])
-  mocks.draft.mockReset().mockResolvedValue({
-    gatewayGroupId: 'group-1',
-    revision: 7,
-    status: 'DRAFT',
-    routes: [],
-    policies: [],
-    updatedAt: '2026-08-03T00:00:00Z',
-  })
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addListener() {}, removeListener() {} }))
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  mocks.authorized = false
+  mocks.groups.mockReset().mockResolvedValue([group])
+  mocks.draft.mockReset().mockResolvedValue({ revision: 7, policies: [
+    { policyId: 'mapping', policyType: 'MCP_API_MAPPING', policyScope: 'OPERATION', enabled: true,
+      policyContent: { siServer: binding, sourceOperation: { operationId: '45', operationKey: 'order.find', definitionDigest: digest },
+        additionalPermissions: [], disabled: false } },
+  ] })
   mocks.mcpServers.mockReset().mockResolvedValue([])
-  mocks.createMcpServer.mockReset().mockResolvedValue({
-    draftRevision: 8,
-    resourceId: 'server-1',
-    resourceRevision: 0,
-    replayed: false,
+  mocks.catalog.mockReset().mockResolvedValue({
+    records: [{ id: '400', displayName: 'Inventory SI', resourceKey: 'inventory-mcp', appCode: 'order', currentVersionNo: '9' }],
+    page: { total: 1 },
   })
-  mocks.navigate.mockReset()
 })
 
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
+afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 describe('McpServersPage', () => {
-  it('creates a Server against the selected Yuheng draft revision', async () => {
+  it('retains the pinned version with its exact public ID and keeps native definition writes out of Yuheng', async () => {
     renderPage()
-    await screen.findByText('MCP Servers')
-    const add = screen.getByRole('button', { name: '新增 Server' })
-    await waitFor(() => expect(add).toBeEnabled())
-    fireEvent.click(add)
-    fireEvent.change(screen.getByLabelText('Server Code'), { target: { value: 'commerce' } })
-    fireEvent.change(screen.getByLabelText('显示名称'), { target: { value: 'Commerce MCP' } })
-    fireEvent.change(screen.getByLabelText('Resource URI'), {
-      target: { value: 'https://resource.egon.top/yuheng-mcp-commerce' },
-    })
-    fireEvent.change(screen.getByLabelText('变更原因'), { target: { value: 'initial server' } })
-    fireEvent.click(screen.getByRole('button', { name: 'OK' }))
+    expect(await screen.findByText('order-mcp')).toBeVisible()
+    expect(screen.getByText(digest)).toBeVisible()
+    expect(screen.getByRole('link', { name: '工作台' })).toHaveAttribute('href', `/mcp/servers/group-1/${pinnedId}`)
+    expect(screen.queryByRole('button', { name: '新增 Server' })).not.toBeInTheDocument()
+    expect(mocks.mcpServers).not.toHaveBeenCalled()
+    expect(mocks.catalog).not.toHaveBeenCalled()
+  })
 
-    await waitFor(() => expect(mocks.createMcpServer).toHaveBeenCalledWith(
-      expect.objectContaining({
-        gatewayGroupId: 'group-1',
-        serverCode: 'commerce',
-        dialects: ['STABLE_2025_11_25'],
-        expectedRevision: 0,
-        expectedDraftRevision: 7,
-      }),
-    ))
-    expect(mocks.navigate).toHaveBeenCalledWith('/mcp/servers/server-1')
+  it('lists additional SI resources only with an independent catalog grant', async () => {
+    mocks.authorized = true
+    renderPage()
+    expect(await screen.findByText('Inventory SI')).toBeVisible()
+    expect(mocks.catalog).toHaveBeenCalledWith(mocks.actor, group, 1, expect.any(AbortSignal))
+    expect(screen.getByRole('link', { name: '选择版本' })).toHaveAttribute('href', '/mcp/servers/group-1/400')
   })
 })

@@ -2,6 +2,43 @@ import {defineResources, defineMessages} from '@stellar-enclosure/stellar-enclos
 
 export const resources = defineResources([
   {
+    "key": "yuheng.button.ReleaseDetailPage.canChangeExposure",
+    "type": "BUTTON",
+    "target": {
+      "component": "src/features/releases/ReleaseDetailPage.tsx",
+      "action": "canChangeExposure"
+    },
+    "requirement": {
+      "mode": "ALL",
+      "codes": [
+        "yuheng:exposures:write"
+      ]
+    },
+    "i18n": {
+      "pageCode": "yuheng.web.permissions",
+      "labelKey": "yuheng.button.ReleaseDetailPage.canChangeExposure"
+    }
+  },
+  {
+    "key": "yuheng.button.ReleaseDetailPage.canReopenExposure",
+    "type": "BUTTON",
+    "target": {
+      "component": "src/features/releases/ReleaseDetailPage.tsx",
+      "action": "canReopenExposure"
+    },
+    "requirement": {
+      "mode": "ALL",
+      "codes": [
+        "yuheng:exposures:write",
+        "yuheng:exposures:reopen"
+      ]
+    },
+    "i18n": {
+      "pageCode": "yuheng.web.permissions",
+      "labelKey": "yuheng.button.ReleaseDetailPage.canReopenExposure"
+    }
+  },
+  {
     "key": "yuheng.app.console",
     "type": "APP",
     "target": {
@@ -175,42 +212,6 @@ export const resources = defineResources([
     }
   },
   {
-    "key": "yuheng.button.McpApprovalPanel.canApprove",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpApprovalPanel.tsx",
-      "action": "canApprove"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:approve"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpApprovalPanel.canApprove"
-    }
-  },
-  {
-    "key": "yuheng.button.McpAppsPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpAppsPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpAppsPanel.canWrite"
-    }
-  },
-  {
     "key": "yuheng.button.McpCapabilityPreview.canPublish",
     "type": "BUTTON",
     "target": {
@@ -229,219 +230,21 @@ export const resources = defineResources([
     }
   },
   {
-    "key": "yuheng.button.McpCapabilityValidationButton.canTest",
+    "key": "yuheng.button.McpCapabilityValidationButton.canValidateDraft",
     "type": "BUTTON",
     "target": {
       "component": "src/features/mcp/McpCapabilityValidationButton.tsx",
-      "action": "canTest"
+      "action": "canValidateDraft"
     },
     "requirement": {
       "mode": "ALL",
       "codes": [
-        "yuheng:mcp:test"
+        "yuheng:read"
       ]
     },
     "i18n": {
       "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpCapabilityValidationButton.canTest"
-    }
-  },
-  {
-    "key": "yuheng.button.McpPromptsPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpPromptsPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpPromptsPanel.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpProtocolInspector.canTest",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpProtocolInspector.tsx",
-      "action": "canTest"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:test"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpProtocolInspector.canTest"
-    }
-  },
-  {
-    "key": "yuheng.button.McpRemoteMountsPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpRemoteMountsPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpRemoteMountsPanel.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpRemoteMountsPanel.canTest",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpRemoteMountsPanel.tsx",
-      "action": "canTest"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:test"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpRemoteMountsPanel.canTest"
-    }
-  },
-  {
-    "key": "yuheng.button.McpRemoteProvidersPage.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpRemoteProvidersPage.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpRemoteProvidersPage.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpRemoteProvidersPage.canTest",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpRemoteProvidersPage.tsx",
-      "action": "canTest"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:test"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpRemoteProvidersPage.canTest"
-    }
-  },
-  {
-    "key": "yuheng.button.McpRemoteToolsPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpRemoteToolsPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpRemoteToolsPanel.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpResourcesPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpResourcesPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpResourcesPanel.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpServersPage.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpServersPage.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpServersPage.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpTasksPanel.canWrite",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpTasksPanel.tsx",
-      "action": "canWrite"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:write"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpTasksPanel.canWrite"
-    }
-  },
-  {
-    "key": "yuheng.button.McpTasksPanel.canReadRuntime",
-    "type": "BUTTON",
-    "target": {
-      "component": "src/features/mcp/McpTasksPanel.tsx",
-      "action": "canReadRuntime"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:runtime:read"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.button.McpTasksPanel.canReadRuntime"
+      "labelKey": "yuheng.button.McpCapabilityValidationButton.canValidateDraft"
     }
   },
   {
@@ -602,23 +405,6 @@ export const resources = defineResources([
     }
   },
   {
-    "key": "yuheng.menu.providers",
-    "type": "MENU",
-    "target": {
-      "route": "/providers"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:read"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.menu.providers"
-    }
-  },
-  {
     "key": "yuheng.menu.mcp.servers",
     "type": "MENU",
     "target": {
@@ -633,23 +419,6 @@ export const resources = defineResources([
     "i18n": {
       "pageCode": "yuheng.web.permissions",
       "labelKey": "yuheng.menu.mcp.servers"
-    }
-  },
-  {
-    "key": "yuheng.menu.mcp.remote.providers",
-    "type": "MENU",
-    "target": {
-      "route": "/mcp/remote-providers"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:read"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.menu.mcp.remote.providers"
     }
   },
   {
@@ -908,23 +677,6 @@ export const resources = defineResources([
     }
   },
   {
-    "key": "yuheng.page.providers",
-    "type": "PAGE",
-    "target": {
-      "route": "/providers"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:read"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.page.providers"
-    }
-  },
-  {
     "key": "yuheng.page.mcp.servers",
     "type": "PAGE",
     "target": {
@@ -945,7 +697,7 @@ export const resources = defineResources([
     "key": "yuheng.page.mcp.servers.serverId",
     "type": "PAGE",
     "target": {
-      "route": "/mcp/servers/:serverId"
+      "route": "/mcp/servers/:groupId/:serverId"
     },
     "requirement": {
       "mode": "ALL",
@@ -956,23 +708,6 @@ export const resources = defineResources([
     "i18n": {
       "pageCode": "yuheng.web.permissions",
       "labelKey": "yuheng.page.mcp.servers.serverId"
-    }
-  },
-  {
-    "key": "yuheng.page.mcp.remote.providers",
-    "type": "PAGE",
-    "target": {
-      "route": "/mcp/remote-providers"
-    },
-    "requirement": {
-      "mode": "ALL",
-      "codes": [
-        "yuheng:mcp:read"
-      ]
-    },
-    "i18n": {
-      "pageCode": "yuheng.web.permissions",
-      "labelKey": "yuheng.page.mcp.remote.providers"
     }
   },
   {
@@ -1097,10 +832,45 @@ export const resources = defineResources([
       "pageCode": "yuheng.web.permissions",
       "labelKey": "yuheng.menu.group4"
     }
+  },
+  {
+    "key": "yuheng.button.McpServerWorkbenchPage.canWriteMapping",
+    "type": "BUTTON",
+    "target": {
+      "component": "src/features/mcp/McpServerWorkbenchPage.tsx",
+      "action": "canWriteMapping"
+    },
+    "requirement": {
+      "mode": "ALL",
+      "codes": [
+        "yuheng:drafts:write",
+        "yuheng:mcp:write"
+      ]
+    },
+    "i18n": {
+      "pageCode": "yuheng.web.permissions",
+      "labelKey": "yuheng.button.McpServerWorkbenchPage.canWriteMapping"
+    }
   }
 ] as const)
 
 export const messages = defineMessages([
+  {
+    "key": "yuheng.button.ReleaseDetailPage.canChangeExposure",
+    "pageCode": "yuheng.web.permissions",
+    "defaultLocale": "zh-CN",
+    "defaults": {
+      "zh-CN": "设置 URL 状态"
+    }
+  },
+  {
+    "key": "yuheng.button.ReleaseDetailPage.canReopenExposure",
+    "pageCode": "yuheng.web.permissions",
+    "defaultLocale": "zh-CN",
+    "defaults": {
+      "zh-CN": "重新开放 URL"
+    }
+  },
   {
     "pageCode": "yuheng.web.permissions",
     "key": "yuheng.app.console",
@@ -1183,22 +953,6 @@ export const messages = defineMessages([
   },
   {
     "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpApprovalPanel.canApprove",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canApprove"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpAppsPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
     "key": "yuheng.button.McpCapabilityPreview.canPublish",
     "defaultLocale": "en-US",
     "defaults": {
@@ -1207,98 +961,11 @@ export const messages = defineMessages([
   },
   {
     "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpCapabilityValidationButton.canTest",
+    "key": "yuheng.button.McpCapabilityValidationButton.canValidateDraft",
     "defaultLocale": "en-US",
     "defaults": {
-      "en-US": "canTest"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpPromptsPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpProtocolInspector.canTest",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canTest"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpRemoteMountsPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpRemoteMountsPanel.canTest",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canTest"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpRemoteProvidersPage.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpRemoteProvidersPage.canTest",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canTest"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpRemoteToolsPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpResourcesPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpServersPage.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpTasksPanel.canWrite",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canWrite"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.button.McpTasksPanel.canReadRuntime",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "canReadRuntime"
+      "en-US": "Validate access draft",
+      "zh-CN": "校验接入草稿"
     }
   },
   {
@@ -1375,26 +1042,10 @@ export const messages = defineMessages([
   },
   {
     "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.menu.providers",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "providers"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
     "key": "yuheng.menu.mcp.servers",
     "defaultLocale": "en-US",
     "defaults": {
       "en-US": "servers"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.menu.mcp.remote.providers",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "providers"
     }
   },
   {
@@ -1519,14 +1170,6 @@ export const messages = defineMessages([
   },
   {
     "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.page.providers",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "ProvidersPage"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
     "key": "yuheng.page.mcp.servers",
     "defaultLocale": "en-US",
     "defaults": {
@@ -1539,14 +1182,6 @@ export const messages = defineMessages([
     "defaultLocale": "en-US",
     "defaults": {
       "en-US": "McpServerWorkbenchPage"
-    }
-  },
-  {
-    "pageCode": "yuheng.web.permissions",
-    "key": "yuheng.page.mcp.remote.providers",
-    "defaultLocale": "en-US",
-    "defaults": {
-      "en-US": "McpRemoteProvidersPage"
     }
   },
   {
@@ -1603,6 +1238,15 @@ export const messages = defineMessages([
     "defaultLocale": "en-US",
     "defaults": {
       "en-US": "Navigation group 4"
+    }
+  },
+  {
+    "key": "yuheng.button.McpServerWorkbenchPage.canWriteMapping",
+    "pageCode": "yuheng.web.permissions",
+    "defaultLocale": "en-US",
+    "defaults": {
+      "en-US": "Save MCP API mapping draft",
+      "zh-CN": "保存 MCP API 映射草稿"
     }
   }
 ] as const)

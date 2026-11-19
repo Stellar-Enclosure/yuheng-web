@@ -1,133 +1,45 @@
-import {useWritableFields} from '../../permissions/FieldCatalog'
-import { useMutation } from '@tanstack/react-query'
-import { Alert, Button, Input, Select, Space, Tag, Typography } from 'antd'
-import { useMemo, useState } from 'react'
-import { gatewayApi } from '../../api/gatewayApi'
-import type { McpProtocolDialect } from '../../api/types'
-import { useCapability } from '../../app/capabilities'
+import { useQuery } from '@tanstack/react-query'
+import { Button, Descriptions, Space, Typography } from 'antd'
+import { useState } from 'react'
+import { gatewayApi, tianshuCatalogReadScope } from '../../api/gatewayApi'
+import type { McpSiServerPin } from '../../api/types'
+import { useTianshuCatalogGrant } from '../../auth/AuthContext'
+import { JsonPanel } from '../../components/JsonPanel'
 import { QueryFailure } from '../../components/QueryState'
-import { formatJson, parseJsonObject, sanitizeInspection } from './mcpValidation'
 
-const labels: Record<McpProtocolDialect, string> = {
-  STABLE_2025_11_25: 'Stable 2025-11-25',
-  RC_2026_07_28: 'RC 2026-07-28（候选协议）',
-  LEGACY_2024_SSE: 'Legacy 2024 SSE',
-}
-
-const paramsTemplate = (dialect: McpProtocolDialect, method: string): Record<string, unknown> => {
-  if (method === 'initialize' || method === 'discover') {
-    return {
-      protocolVersion: dialect === 'RC_2026_07_28' ? '2026-07-28' : '2025-11-25',
-      capabilities: {},
-      clientInfo: { name: 'yuheng-admin-inspector', version: '1.0.0' },
-    }
-  }
-  if (method === 'tools/call') return { name: 'tool_name', arguments: {} }
-  return {}
-}
-
-export const McpProtocolInspector = ({ serverId, dialects }: {
-  serverId: string
-  dialects: McpProtocolDialect[]
-}) => {
-  const canTestFieldsWritable = useWritableFields('McpProtocolInspectRequestDTO')
-  const canTest = useCapability('yuheng.button.McpProtocolInspector.canTest') && canTestFieldsWritable
-  const initialDialect = dialects[0] ?? 'STABLE_2025_11_25'
-  const [dialect, setDialect] = useState<McpProtocolDialect>(initialDialect)
-  const [method, setMethod] = useState('initialize')
-  const [params, setParams] = useState(formatJson(paramsTemplate(initialDialect, 'initialize')))
-  const inspect = useMutation({
-    mutationFn: () => gatewayApi.inspectMcpProtocol(serverId, {
-      dialect,
-      method,
-      params: parseJsonObject(params, 'Params'),
-    }),
+export const McpProtocolInspector = ({ pin }: { pin: McpSiServerPin }) => {
+  const grant = useTianshuCatalogGrant()
+  const actor = grant.actor
+  const [expanded, setExpanded] = useState(false)
+  const authorized = Boolean(actor && grant.hasScope(tianshuCatalogReadScope))
+  const protocol = useQuery({
+    queryKey: ['tianshu-mcp-protocol', actor?.issuer, actor?.tenantId, actor?.subject, grant.epoch,
+      pin.resourceId, pin.versionId, pin.digestSha256],
+    enabled: expanded && authorized,
+    queryFn: ({signal}) => gatewayApi.tianshuMcpProtocol(actor!, pin, signal),
   })
-  const result = useMemo(
-    () => inspect.data ? sanitizeInspection(inspect.data) : undefined,
-    [inspect.data],
-  )
-
-  const changeTemplate = (nextDialect: McpProtocolDialect, nextMethod: string) => {
-    setDialect(nextDialect)
-    setMethod(nextMethod)
-    setParams(formatJson(paramsTemplate(nextDialect, nextMethod)))
-    inspect.reset()
-  }
-
-  return (
-    <section>
-      <Alert
-        type="info"
-        showIcon
-        title="协议检查器只生成请求模板，不会调用业务 Provider"
-        description="输出会自动遮蔽 Authorization、Cookie、Token、Secret 和 Password 字段。"
-        style={{ marginBottom: 16 }}
-      />
-      <Space wrap style={{ marginBottom: 16 }}>
-        {dialects.map((item) => (
-          <Tag key={item} color={item === 'RC_2026_07_28' ? 'orange' : 'blue'}>
-            {labels[item]}
-          </Tag>
-        ))}
-      </Space>
-      <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-        <Select<McpProtocolDialect>
-          disabled={!canTest}
-          aria-label="协议版本"
-          value={dialect}
-          style={{ width: 300 }}
-          options={dialects.map((value) => ({ value, label: labels[value] }))}
-          onChange={(value) => changeTemplate(value, method)}
-        />
-        <Select
-          disabled={!canTest}
-          aria-label="MCP Method"
-          value={method}
-          style={{ width: 300 }}
-          options={[
-            { value: 'initialize', label: 'initialize' },
-            { value: 'discover', label: 'discover (RC)' },
-            { value: 'tools/list', label: 'tools/list' },
-            { value: 'tools/call', label: 'tools/call' },
-            { value: 'resources/list', label: 'resources/list' },
-            { value: 'prompts/list', label: 'prompts/list' },
-            { value: 'ping', label: 'ping' },
-          ]}
-          onChange={(value) => changeTemplate(dialect, value)}
-        />
-        <Input.TextArea
-          disabled={!canTest}
-          aria-label="Params JSON"
-          value={params}
-          rows={10}
-          onChange={(event) => setParams(event.target.value)}
-        />
-        <Button
-          type="primary"
-          disabled={!canTest}
-          loading={inspect.isPending}
-          onClick={() => inspect.mutate()}
-        >
-          生成请求
-        </Button>
-        {inspect.error && <QueryFailure error={inspect.error} />}
-        {result && (
-          <div>
-            <Space>
-              <Typography.Title level={4}>Request Preview</Typography.Title>
-              {result.releaseCandidate && <Tag color="orange">RC</Tag>}
-            </Space>
-            <Typography.Paragraph copyable={{ text: result.path }}>
-              <Typography.Text code>{result.path}</Typography.Text>
-            </Typography.Paragraph>
-            <pre className="json-panel">{formatJson({
-              headers: result.headers,
-              body: result.body,
-            })}</pre>
-          </div>
-        )}
-      </Space>
-    </section>
-  )
+  const details = authorized ? protocol.data : undefined
+  return <Space direction="vertical" className="full-width">
+    <Descriptions size="small" column={{xs: 1, md: 2}}>
+      <Descriptions.Item label="SI 资源 ID">{pin.resourceId}</Descriptions.Item>
+      <Descriptions.Item label="固定版本 ID">{pin.versionId}</Descriptions.Item>
+      <Descriptions.Item label="所有者应用">{pin.ownerAppCode ?? '—'}</Descriptions.Item>
+      <Descriptions.Item label="作用域">{pin.bizCode} / {pin.namespaceCode} / {pin.envCode}</Descriptions.Item>
+    </Descriptions>
+    {authorized && !details && !protocol.error && <Button loading={protocol.isFetching} onClick={() => setExpanded(true)}>
+      查看固定版本的协议示例
+    </Button>}
+    {authorized && protocol.error && <QueryFailure error={protocol.error} retry={() => void protocol.refetch()} />}
+    {details && <>
+      <Descriptions size="small" column={{xs: 1, md: 3}}>
+        <Descriptions.Item label="传输">{details.transport}</Descriptions.Item>
+        <Descriptions.Item label="协议版本">{details.version}</Descriptions.Item>
+        <Descriptions.Item label="定义的端点">{details.endpoint ?? '—'}</Descriptions.Item>
+      </Descriptions>
+      <Typography.Text type="secondary">示例使用天枢固定版本的协议。运行调用由 MCP 执行服务授权。</Typography.Text>
+      <JsonPanel title="Initialize 请求示例" value={{jsonrpc: '2.0', id: 1, method: 'initialize', params: {
+        protocolVersion: details.version, capabilities: {}, clientInfo: {name: 'yuheng-inspector', version: '1.0.0'},
+      }}} />
+    </>}
+  </Space>
 }

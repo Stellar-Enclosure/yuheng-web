@@ -1,53 +1,35 @@
-import {apiRequest} from './client'
-import {normalizeEngineMetadata} from './types'
+import {ApiError, type PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {createWorkspaceTransport, workspaceAuth} from '../auth/authTransport'
+import {apiRequest, GatewayApiError} from './client'
+import {isDigest, isSiId} from './types'
 import {createLogicalTrace, type LogicalTrace, newIdempotencyKey} from './trace'
 import type {
     Application,
     AuditEntry,
     CatalogTree,
     Credential,
-    DashboardSummary,
     DraftMutationResult,
-    EngineNode,
-    EngineNodeConsistency,
     GatewayDraft,
+    GatewayDraftDiff,
     GatewayGroup,
     GatewayRelease,
     GatewayScopeBinding,
     IssuedCredential,
-    McpAppArtifact,
-    McpApproval,
-    McpCapabilityDraft,
-    McpCapabilityMutation,
-    McpCapabilityPlural,
-    McpCapabilityPreview,
     McpManagedTool,
     McpManagedToolOverrideMutation,
     McpMutationResult,
-    McpOperationOption,
-    McpProtocolDialect,
-    McpProtocolInspection,
-    McpRemoteCapability,
-    McpRemoteMount,
-    McpRemoteMountMutation,
-    McpRemoteProvider,
-    McpRemoteProviderMutation,
-    McpRemoteTool,
-    McpRemoteToolMutation,
-    McpServer,
-    McpServerMutation,
-    McpTask,
-    McpToolReference,
-    McpValidationReport,
     OperationDetail,
     GatewayOpenApiDocument,
     GatewayOpenApiSyncState,
     GatewayOperationOpenApi,
     GatewayOperationMutationResult,
     Page,
-    ProviderInstance,
-    RuntimeConsistency,
     Scope,
+    McpSiServerPin,
+    TianshuMcpPage,
+    TianshuMcpProtocol,
+    TianshuMcpResource,
+    TianshuMcpVersion,
     TraceSummary,
     ValidationReport,
 } from './types'
@@ -81,32 +63,6 @@ const withFilters = (
   return encoded ? `${path}?${encoded}` : path
 }
 
-type ProjectionEnvelope<T> = {
-  value: T
-  observedAt: string
-  source: string
-  stale: boolean
-  refreshError?: string
-}
-
-type EngineNodeResponse = Omit<EngineNode, 'observedAt' | 'stale' | 'metadata'> & {
-  metadata?: unknown
-}
-
-type RuntimeConsistencyResponse = {
-  targetReleaseId?: string
-  targetReleaseStatus?: string
-  engineNodeCount: number
-  readyEngineNodeCount: number
-  nodes?: EngineNodeConsistency[] | null
-  consistent: boolean
-  observedAt: string
-  source: string
-  stale: boolean
-}
-
-type ProviderInstanceResponse = Omit<ProviderInstance, 'stale'>
-
 type DraftResponse = Omit<GatewayDraft, 'routes' | 'policies'> & {
   routes: Array<Omit<GatewayDraft['routes'][number], 'routeContent'> & {
     content: Record<string, unknown>
@@ -137,11 +93,62 @@ const mapRelease = ({ releaseId, ...release }: ReleaseResponse): GatewayRelease 
   id: releaseId,
 })
 
+export const tianshuCatalogReadScope = 'TIANSHU_SI_READ'
+const tianshuSiRoot = '/api/v1/tianshu/si/resources'
+type CatalogActor = Pick<PublicOAuthIdentity, 'issuer' | 'tenantId' | 'subject'>
+type CatalogGroup = Pick<GatewayGroup, 'env' | 'namespace'>
+
+const invalidSiResponse = () => new GatewayApiError(502, 'TIANSHU_SI_INVALID_RESPONSE', '天枢 SI 响应缺少有效的资源或版本标识')
+
+const siIdentityFields = new Set(['id', 'resourceId', 'versionNo', 'currentVersionNo'])
+const fetchTianshuSi: typeof fetch = async (url, init) => {
+  const response = await globalThis.fetch(url, init)
+  if (!response.ok) return response
+  const text = await response.text()
+  try {
+    // The SI REST response uses Java Long. Keep the JSON token before binary64 rounding.
+    const decoded: unknown = JSON.parse(text, (key: string, value: unknown, token?: {source?: string}) => {
+      if (!siIdentityFields.has(key) || typeof value !== 'number') return value
+      return token?.source ?? (Number.isSafeInteger(value) ? String(value) : null)
+    })
+    return Response.json(decoded)
+  } catch {
+    throw invalidSiResponse()
+  }
+}
+
+async function readTianshuSi<T>(actor: CatalogActor, path: string, signal?: AbortSignal): Promise<T> {
+  const grant = workspaceAuth.tianshu
+  const request = grant.context.capture(signal)
+  const identity = await grant.identity()
+  request.assertCurrent()
+  if (!identity) throw new GatewayApiError(401, 'TIANSHU_SI_AUTHORIZATION_REQUIRED', '请先授权天枢目录资源')
+  if (!grant.hasScope(tianshuCatalogReadScope) || identity.issuer !== actor.issuer
+    || identity.tenantId !== actor.tenantId || identity.subject !== actor.subject) {
+    throw new GatewayApiError(403, 'TIANSHU_SI_AUTHORITY_MISMATCH', '天枢目录授权与当前管理身份不匹配')
+  }
+  try {
+    const result = await createWorkspaceTransport('tianshu', fetchTianshuSi).request<T & {success: boolean}>(path, {
+      signal: request.signal, headers: {'X-Egon-Tianshu-Tenant': encodeURIComponent(identity.tenantId)},
+    })
+    if (result?.success !== true) throw invalidSiResponse()
+    return result
+  } catch (error) {
+    if (error instanceof ApiError) throw new GatewayApiError(error.status, error.code, error.message, error.requestId)
+    throw error
+  }
+}
+
+function checkedSiResource(value: TianshuMcpResource, group: CatalogGroup) {
+  return value?.kind === 'MCP' && isSiId(value.id) && value.envCode === group.env && value.namespaceCode === group.namespace
+    && ['PUBLISHED', 'DEPRECATED'].includes(value.lifecycleStatus)
+    && [value.bizCode, value.resourceKey, value.displayName].every(text => typeof text === 'string' && Boolean(text.trim()))
+    && (value.currentVersionNo == null || isSiId(value.currentVersionNo))
+}
+
 export const gatewayApi = {
   scopes: (signal?: AbortSignal) =>
     apiRequest<GatewayScopeBinding[]>(`${admin}/scopes`, { signal }),
-  dashboard: (scope: Scope, signal?: AbortSignal) =>
-    apiRequest<DashboardSummary>(withQuery(`${admin}/dashboard`, scope), { signal }),
   groups: (signal?: AbortSignal) =>
     apiRequest<GatewayGroup[]>(`${admin}/yuheng-groups`, { signal }),
   createGroup: (
@@ -179,35 +186,6 @@ export const gatewayApi = {
   ),
   group: (groupId: string, signal?: AbortSignal) =>
     apiRequest<GatewayGroup>(`${admin}/yuheng-groups/${groupId}`, { signal }),
-  engineNodes: async (groupId: string, signal?: AbortSignal) => {
-    const projection = await apiRequest<ProjectionEnvelope<EngineNodeResponse[]>>(
-      `${admin}/yuheng-groups/${groupId}/engine-nodes`,
-      { signal },
-    )
-    return projection.value.map((node) => ({
-      ...node,
-      metadata: normalizeEngineMetadata(node.metadata),
-      observedAt: projection.observedAt,
-      stale: projection.stale,
-    }))
-  },
-  consistency: async (groupId: string, signal?: AbortSignal) => {
-    const value = await apiRequest<RuntimeConsistencyResponse>(
-      `${admin}/yuheng-groups/${groupId}/runtime-consistency`,
-      { signal },
-    )
-    return {
-      targetReleaseId: value.targetReleaseId,
-      targetReleaseStatus: value.targetReleaseStatus,
-      readyNodes: value.readyEngineNodeCount,
-      nodes: value.nodes ?? [],
-      totalNodes: value.engineNodeCount,
-      consistent: value.consistent,
-      stale: value.stale,
-      source: value.source,
-      observedAt: value.observedAt,
-    } satisfies RuntimeConsistency
-  },
   applications: (filters: Partial<Scope> = {}, signal?: AbortSignal) =>
     apiRequest<Application[]>(withQuery(`${admin}/applications`, filters), { signal }),
   application: (applicationId: string, signal?: AbortSignal) =>
@@ -387,7 +365,7 @@ export const gatewayApi = {
   ) => {
     const idempotencyKey = newIdempotencyKey()
     return apiRequest<DraftMutationResult>(
-      `${admin}/yuheng-groups/${groupId}/draft/policies/${policyId}`,
+      `${admin}/yuheng-groups/${encodeURIComponent(groupId)}/draft/policies/${encodeURIComponent(policyId)}`,
       {
         method: 'PUT',
         body: { ...policy, expectedRevision: revision, idempotencyKey },
@@ -420,7 +398,7 @@ export const gatewayApi = {
   ) => {
     const idempotencyKey = newIdempotencyKey()
     return apiRequest<DraftMutationResult>(
-      `${admin}/yuheng-groups/${groupId}/draft/policies/${policyId}`,
+      `${admin}/yuheng-groups/${encodeURIComponent(groupId)}/draft/policies/${encodeURIComponent(policyId)}`,
       {
       method: 'DELETE',
       body: { expectedRevision: revision, changeReason, idempotencyKey },
@@ -434,7 +412,7 @@ export const gatewayApi = {
       trace,
     }),
   draftDiff: (groupId: string, signal?: AbortSignal) =>
-    apiRequest<Record<string, unknown>>(`${admin}/yuheng-groups/${groupId}/draft/diff`, {
+    apiRequest<GatewayDraftDiff>(`${admin}/yuheng-groups/${groupId}/draft/diff`, {
       signal,
     }),
   releases: async (groupId: string, signal?: AbortSignal) =>
@@ -492,16 +470,6 @@ export const gatewayApi = {
       trace,
       idempotencyKey: newIdempotencyKey(),
     }).then(mapRelease),
-  providers: async (scope: Scope, signal?: AbortSignal) => {
-    const projection = await apiRequest<ProjectionEnvelope<ProviderInstanceResponse[]>>(
-      withQuery(`${admin}/providers/instances`, scope),
-      { signal },
-    )
-    return projection.value.map((instance) => ({
-      ...instance,
-      stale: projection.stale,
-    }))
-  },
   traces: (
     scope: Pick<Scope, 'env' | 'namespace'>,
     filters: URLSearchParams,
@@ -518,47 +486,54 @@ export const gatewayApi = {
   ) => apiRequest<Page<AuditEntry>>(withFilters(`${admin}/audit`, scope, filters), {
       signal,
     }),
-  mcpServers: (gatewayGroupId: string, signal?: AbortSignal) =>
-    apiRequest<McpServer[]>(
-      `${admin}/mcp/servers?${new URLSearchParams({ gatewayGroupId })}`,
-      { signal },
-    ),
-  mcpServer: (serverId: string, signal?: AbortSignal) =>
-    apiRequest<McpServer>(`${admin}/mcp/servers/${serverId}`, { signal }),
-  createMcpServer: (server: McpServerMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/servers`, {
-      method: 'POST',
-      body: server,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  updateMcpServer: (serverId: string, server: McpServerMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/servers/${serverId}`, {
-      method: 'PUT',
-      body: server,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  deleteMcpServer: (
-    serverId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/servers/${serverId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  validateMcpServer: (serverId: string) =>
-    apiRequest<McpValidationReport>(`${admin}/mcp/servers/${serverId}/validate`, {
-      method: 'POST',
-    }),
-  previewMcpServer: (serverId: string, signal?: AbortSignal) =>
-    apiRequest<McpCapabilityPreview>(
-      `${admin}/mcp/servers/${serverId}/capability-preview`,
-      { signal },
-    ),
+  async tianshuMcpCatalog(actor: CatalogActor, group: CatalogGroup, pageNo: number, signal?: AbortSignal) {
+    const params = new URLSearchParams({kind: 'MCP', envCode: group.env, namespaceCode: group.namespace,
+      pageNo: String(pageNo), pageSize: '20'})
+    const page = await readTianshuSi<TianshuMcpPage<TianshuMcpResource>>(actor, `${tianshuSiRoot}?${params}`, signal)
+    if (!Array.isArray(page.records) || !Number.isSafeInteger(page.page?.total)) throw invalidSiResponse()
+    // The catalog can also return unpublished resources. Only immutable published choices are shown.
+    return {...page, records: page.records.filter(value => checkedSiResource(value, group))}
+  },
+  async tianshuMcpResource(actor: CatalogActor, group: CatalogGroup, resourceId: string, signal?: AbortSignal) {
+    if (!isSiId(resourceId)) throw invalidSiResponse()
+    const {data} = await readTianshuSi<{data: TianshuMcpResource}>(actor, `${tianshuSiRoot}/${resourceId}`, signal)
+    if (!checkedSiResource(data, group) || data.id !== resourceId) throw invalidSiResponse()
+    return data
+  },
+  async tianshuMcpVersions(actor: CatalogActor, resource: TianshuMcpResource, pageNo: number, signal?: AbortSignal) {
+    if (!isSiId(resource.id)) throw invalidSiResponse()
+    const page = await readTianshuSi<TianshuMcpPage<TianshuMcpVersion>>(actor,
+      `${tianshuSiRoot}/${resource.id}/versions?pageNo=${pageNo}&pageSize=20`, signal)
+    if (!Array.isArray(page.records) || !Number.isSafeInteger(page.page?.total)
+      || page.records.some(value => !isSiId(value?.id) || value.resourceId !== resource.id || value.kind !== 'MCP'
+        || value.envCode !== resource.envCode || !isSiId(value.versionNo) || !isDigest(value.digestSha256))) {
+      throw invalidSiResponse()
+    }
+    return page
+  },
+  async tianshuMcpProtocol(actor: CatalogActor, pin: McpSiServerPin, signal?: AbortSignal): Promise<TianshuMcpProtocol> {
+    if (!isSiId(pin.resourceId) || !isSiId(pin.versionNo)) throw invalidSiResponse()
+    const {data} = await readTianshuSi<{data: TianshuMcpVersion & {specJson?: string}}>(actor,
+      `${tianshuSiRoot}/${pin.resourceId}/versions/${pin.versionNo}`, signal)
+    if (data?.id !== pin.versionId || data?.resourceId !== pin.resourceId || data.versionNo !== pin.versionNo
+      || data.kind !== 'MCP' || data.envCode !== pin.envCode || data.digestSha256 !== pin.digestSha256 || !data.specJson) {
+      throw invalidSiResponse()
+    }
+    try {
+      const spec = JSON.parse(data.specJson) as {protocolVersion?: string; transport?: TianshuMcpProtocol['transport']; endpoint?: string}
+      const transport = spec.transport
+      const version = spec.protocolVersion
+      if (!version || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(version)
+        || (transport !== 'STDIO' && transport !== 'SSE' && transport !== 'STREAMABLE_HTTP')) throw invalidSiResponse()
+      if (transport === 'STDIO' || !spec.endpoint) return {version, transport}
+      const endpoint = new URL(spec.endpoint)
+      if (!['https:', 'http:'].includes(endpoint.protocol) || endpoint.username || endpoint.password) throw invalidSiResponse()
+      // Display the endpoint reference as text. Query values and credentials stay out of diagnostics.
+      return {version, transport, endpoint: endpoint.origin + endpoint.pathname}
+    } catch {
+      throw invalidSiResponse()
+    }
+  },
   mcpManagedTools: (
     gatewayGroupId: string,
     serverId: string,
@@ -587,267 +562,5 @@ export const gatewayApi = {
     method: 'DELETE',
     body: control,
     idempotencyKey: newIdempotencyKey(),
-  }),
-  mcpRemoteTools: (
-    gatewayGroupId: string,
-    serverId: string,
-    signal?: AbortSignal,
-  ) => apiRequest<McpRemoteTool[]>(
-    `${admin}/mcp/remote-tools?${new URLSearchParams({ gatewayGroupId, serverId })}`,
-    { signal },
-  ),
-  createMcpRemoteTool: (tool: McpRemoteToolMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote-tools`, {
-      method: 'POST',
-      body: tool,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  updateMcpRemoteTool: (toolId: string, tool: McpRemoteToolMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote-tools/${toolId}`, {
-      method: 'PUT',
-      body: tool,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  deleteMcpRemoteTool: (
-    toolId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/remote-tools/${toolId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  mcpToolReferences: async (
-    gatewayGroupId: string,
-    serverId: string,
-    signal?: AbortSignal,
-  ): Promise<McpToolReference[]> => {
-    const [managedTools, remoteTools] = await Promise.all([
-      gatewayApi.mcpManagedTools(gatewayGroupId, serverId, signal),
-      gatewayApi.mcpRemoteTools(gatewayGroupId, serverId, signal),
-    ])
-    return [
-      ...managedTools.map((tool) => ({
-        name: tool.name,
-        riskLevel: tool.effectiveRiskLevel,
-        enabled: tool.enabled,
-      })),
-      ...remoteTools.map((tool) => ({
-        name: tool.name,
-        riskLevel: tool.riskLevel,
-        enabled: tool.enabled,
-      })),
-    ].sort((left, right) => left.name.localeCompare(right.name))
-  },
-  mcpCapabilities: (
-    gatewayGroupId: string,
-    serverId: string,
-    plural: McpCapabilityPlural,
-    signal?: AbortSignal,
-  ) => apiRequest<McpCapabilityDraft[]>(
-    `${admin}/mcp/servers/${serverId}/${plural}?${new URLSearchParams({ gatewayGroupId })}`,
-    { signal },
-  ),
-  createMcpCapability: (
-    plural: McpCapabilityPlural,
-    capability: McpCapabilityMutation,
-  ) => apiRequest<McpMutationResult>(
-    `${admin}/mcp/servers/${capability.serverId}/${plural}`,
-    {
-      method: 'POST',
-      body: capability,
-      idempotencyKey: newIdempotencyKey(),
-    },
-  ),
-  updateMcpCapability: (
-    plural: McpCapabilityPlural,
-    capabilityId: string,
-    capability: McpCapabilityMutation,
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/${plural}/${capabilityId}`, {
-    method: 'PUT',
-    body: capability,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  deleteMcpCapability: (
-    plural: McpCapabilityPlural,
-    capabilityId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/${plural}/${capabilityId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  validateMcpCapability: (
-    plural: McpCapabilityPlural,
-    capabilityId: string,
-    gatewayGroupId: string,
-  ) => apiRequest<McpValidationReport>(
-    `${admin}/mcp/${plural}/${encodeURIComponent(capabilityId)}/validate?${new URLSearchParams({ gatewayGroupId })}`,
-    { method: 'POST' },
-  ),
-  inspectMcpProtocol: (
-    serverId: string,
-    request: {
-      dialect: McpProtocolDialect
-      method: string
-      params: Record<string, unknown>
-    },
-  ) => apiRequest<McpProtocolInspection>(
-    `${admin}/mcp/servers/${serverId}/protocol-inspect`,
-    { method: 'POST', body: request },
-  ),
-  mcpOperationOptions: async (
-    applicationId: string,
-    signal?: AbortSignal,
-  ): Promise<McpOperationOption[]> => {
-    const catalog = await gatewayApi.catalog(applicationId, signal)
-    return catalog.businessDomains.flatMap(
-      (business) => business.entityDomains.flatMap(
-        (entity) => entity.interfaceGroups.flatMap(
-          (group) => group.operations.map((operation) => ({
-            value: operation.id,
-            label: `${operation.operationKey} · ${operation.protocol} ${operation.methodIdentity}`,
-          })),
-        ),
-      ),
-    ).sort((left, right) => left.label.localeCompare(right.label))
-  },
-  mcpRemoteProviders: (gatewayGroupId: string, signal?: AbortSignal) =>
-    apiRequest<McpRemoteProvider[]>(
-      `${admin}/mcp/remote/providers?${new URLSearchParams({ gatewayGroupId })}`,
-      { signal },
-    ),
-  createMcpRemoteProvider: (provider: McpRemoteProviderMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote/providers`, {
-      method: 'POST',
-      body: provider,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  updateMcpRemoteProvider: (providerId: string, provider: McpRemoteProviderMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote/providers/${providerId}`, {
-      method: 'PUT',
-      body: provider,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  deleteMcpRemoteProvider: (
-    providerId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/remote/providers/${providerId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  discoverMcpRemoteProvider: (providerId: string) =>
-    apiRequest<McpRemoteCapability[]>(`${admin}/mcp/remote/providers/${providerId}/discover`, {
-      method: 'POST',
-    }),
-  mcpRemoteMounts: (gatewayGroupId: string, signal?: AbortSignal) =>
-    apiRequest<McpRemoteMount[]>(
-      `${admin}/mcp/remote/mounts?${new URLSearchParams({ gatewayGroupId })}`,
-      { signal },
-    ),
-  createMcpRemoteMount: (mount: McpRemoteMountMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote/mounts`, {
-      method: 'POST',
-      body: mount,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  updateMcpRemoteMount: (mountId: string, mount: McpRemoteMountMutation) =>
-    apiRequest<McpMutationResult>(`${admin}/mcp/remote/mounts/${mountId}`, {
-      method: 'PUT',
-      body: mount,
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  deleteMcpRemoteMount: (
-    mountId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/remote/mounts/${mountId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  mcpAppArtifacts: (gatewayGroupId: string, signal?: AbortSignal) =>
-    apiRequest<McpAppArtifact[]>(
-      `${admin}/mcp/apps/artifacts?${new URLSearchParams({ gatewayGroupId })}`,
-      { signal },
-    ),
-  uploadMcpAppArtifact: (values: {
-    gatewayGroupId: string
-    appCode: string
-    version: string
-    displayName: string
-    resourceUri: string
-    mimeType: string
-    contentSecurityPolicy: string
-    permissions: string[]
-    allowedOrigins: string[]
-    expectedRevision: number
-    expectedDraftRevision: number
-    changeReason: string
-    artifact: File
-  }) => {
-    const form = new FormData()
-    Object.entries(values).forEach(([key, value]) => {
-      if (key === 'artifact') form.append(key, value as File)
-      else if (Array.isArray(value)) value.forEach((item) => form.append(key, item))
-      else form.append(key, String(value))
-    })
-    return apiRequest<McpMutationResult>(`${admin}/mcp/apps/artifacts/upload`, {
-      method: 'POST',
-      body: form,
-      idempotencyKey: newIdempotencyKey(),
-    })
-  },
-  revokeMcpAppArtifact: (
-    artifactId: string,
-    control: {
-      gatewayGroupId: string
-      expectedRevision: number
-      expectedDraftRevision: number
-      changeReason: string
-    },
-  ) => apiRequest<McpMutationResult>(`${admin}/mcp/apps/artifacts/${artifactId}`, {
-    method: 'DELETE',
-    body: control,
-    idempotencyKey: newIdempotencyKey(),
-  }),
-  mcpTasks: (tenantId: string, clientId?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ tenantId })
-    if (clientId) params.set('clientId', clientId)
-    return apiRequest<McpTask[]>(`${admin}/mcp/tasks?${params}`, { signal })
-  },
-  cancelMcpTask: (taskId: string, expectedRevision: number) =>
-    apiRequest<{ cancelled: boolean }>(`${admin}/mcp/tasks/${taskId}/cancel`, {
-      method: 'POST',
-      body: { expectedRevision },
-      idempotencyKey: newIdempotencyKey(),
-    }),
-  issueMcpApproval: (request: {
-    serverCode: string
-    toolName: string
-    arguments: Record<string, unknown>
-    ttlSeconds: number
-  }) => apiRequest<McpApproval>(`${admin}/mcp/approvals`, {
-    method: 'POST',
-    body: request,
   }),
 }

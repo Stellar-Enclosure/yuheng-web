@@ -1,12 +1,14 @@
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {ConfigProvider, Result} from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import {lazy, Suspense, useEffect, type ReactNode} from 'react'
+import {lazy, Suspense, type ReactNode} from 'react'
 import {createBrowserRouter, Navigate, Outlet, RouterProvider} from 'react-router-dom'
 import {CapabilityProvider, type Capability} from './capabilities'
 import {AuthProvider} from '../auth/AuthContext'
 import {FieldCatalogProvider} from '../permissions/FieldCatalog'
 import {LoginPage} from '../auth/LoginPage'
+import {LOGIN_CALLBACK, POPUP_CALLBACK, STANDALONE_LOGIN} from '../auth/authTransport'
+import {OAuthCallbackPage, StandaloneAuthorizationPage} from '../auth/OAuthCallbackPage'
 import {RequireAuth, RequireCapability} from '../auth/RouteGuards'
 import {LoadingBlock} from '../components/QueryState'
 import {AdminLayout} from '../layouts/AdminLayout'
@@ -59,11 +61,6 @@ const ReleaseDetailPage = lazy(() =>
     default: module.ReleaseDetailPage,
   })),
 )
-const ProvidersPage = lazy(() =>
-  import('../features/providers/ProvidersPage').then((module) => ({
-    default: module.ProvidersPage,
-  })),
-)
 const TracesPage = lazy(() =>
   import('../features/observability/TracesPage').then((module) => ({
     default: module.TracesPage,
@@ -94,11 +91,6 @@ const McpServerWorkbenchPage = lazy(() =>
     default: module.McpServerWorkbenchPage,
   })),
 )
-const McpRemoteProvidersPage = lazy(() =>
-  import('../features/mcp/McpRemoteProvidersPage').then((module) => ({
-    default: module.McpRemoteProvidersPage,
-  })),
-)
 const LlmConfigurationPage = lazy(() =>
   import('../features/llm/LlmConfigurationPage').then((module) => ({
     default: module.LlmConfigurationPage,
@@ -112,18 +104,18 @@ const guarded = (capability: Capability, node: ReactNode) => (
 )
 
 const WorkspaceAuthBoundary = () => {
-  const resource = 'yuheng' as const
-  useEffect(() => {
-    return () => { queryClient.clear() }
-  }, [resource])
   return (
-    <AuthProvider key={resource} resource={resource}>
+    <AuthProvider resource="yuheng">
       <FieldCatalogProvider><CapabilityProvider><Outlet /></CapabilityProvider></FieldCatalogProvider>
     </AuthProvider>
   )
 }
 
-const router = createBrowserRouter([{element: <WorkspaceAuthBoundary />, children: [
+const router = createBrowserRouter([
+  {path: LOGIN_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage />},
+  {path: POPUP_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage popup />},
+  {path: STANDALONE_LOGIN, caseSensitive: true, element: <StandaloneAuthorizationPage />},
+  {element: <WorkspaceAuthBoundary />, children: [
   {path: '/login', element: <LoginPage />},
   {
     path: '/',
@@ -143,10 +135,8 @@ const router = createBrowserRouter([{element: <WorkspaceAuthBoundary />, childre
       {path: 'interface-catalog', element: guarded('yuheng.page.interface.catalog', <CatalogPage />)},
       {path: 'applications/:applicationId/catalog', element: guarded('yuheng.page.applications.applicationId.catalog', <CatalogPage />)},
       {path: 'operations/:operationId', element: guarded('yuheng.page.operations.operationId', <OperationPage />)},
-      {path: 'providers', element: guarded('yuheng.page.providers', <ProvidersPage />)},
       {path: 'mcp/servers', element: guarded('yuheng.page.mcp.servers', <McpServersPage />)},
-      {path: 'mcp/servers/:serverId', element: guarded('yuheng.page.mcp.servers.serverId', <McpServerWorkbenchPage />)},
-      {path: 'mcp/remote-providers', element: guarded('yuheng.page.mcp.remote.providers', <McpRemoteProvidersPage />)},
+      {path: 'mcp/servers/:groupId/:serverId', element: guarded('yuheng.page.mcp.servers.serverId', <McpServerWorkbenchPage />)},
       {path: 'observability/traces', element: guarded('yuheng.page.observability.traces', <TracesPage />)},
       {path: 'audit', element: guarded('yuheng.page.audit', <AuditPage />)},
       {path: 'llm/configuration', element: guarded('yuheng.page.llm.configuration', <LlmConfigurationPage />)},

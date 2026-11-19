@@ -168,3 +168,18 @@ it('keeps existing rows visible when a background refresh fails', async () => {
   expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument()
   expect(screen.getByText('刷新失败，当前显示最近一次成功结果')).toBeInTheDocument()
 })
+
+it('shows direct service traces even when the summary has no intermediary instance', async () => {
+  vi.mocked(gatewayApi.traces).mockReset().mockResolvedValue({
+    ...pageWithNewTrace, items: [{...pageWithNewTrace.items[0], engineInstanceId: ''}],
+  })
+  render(<QueryClientProvider client={new QueryClient({defaultOptions: {queries: {retry: false}}})}>
+    <MemoryRouter initialEntries={['/observability/traces?env=local&namespace=default']}><TracesPage /></MemoryRouter>
+  </QueryClientProvider>)
+  await act(async () => {
+    await vi.waitFor(() => expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument())
+  })
+  expect(screen.getByText('yuheng-test-http-provider')).toBeVisible()
+  expect(screen.getByText('未记录中间组件')).toBeVisible()
+  expect(screen.queryByRole('columnheader', {name: 'Engine'})).not.toBeInTheDocument()
+})

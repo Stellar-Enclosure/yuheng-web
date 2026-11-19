@@ -1,7 +1,8 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {AuthProvider, useAuth} from './AuthContext'
-import {workspaceAuth, workspaceTransport} from './authTransport'
+import {workspaceAuth, workspaceOAuth, workspaceTransport} from './authTransport'
 import {identityFixture, snapshotFixture} from '../test/permissionFixtures'
 
 const Probe = () => {
@@ -16,14 +17,26 @@ beforeEach(() => {
   for (const resource of ['yuheng', 'yaoguang'] as const) {
     vi.spyOn(workspaceAuth[resource], 'identity').mockResolvedValue(identityFixture(resource))
     vi.spyOn(workspaceTransport[resource], 'request').mockResolvedValue({success: true, data: snapshotFixture(resource)})
-    vi.spyOn(workspaceAuth[resource], 'logout').mockResolvedValue({operationId: '11111111-1111-1111-1111-111111111111', status: 'LOCAL_CLOSED', remoteState: 'PENDING', ssoLogoutUri: identityFixture(resource).ssoLogoutUri})
   }
+  vi.spyOn(workspaceOAuth, 'logout').mockImplementation(() => {
+    workspaceAuth.yaoguang.context.invalidate()
+    workspaceAuth.yuheng.context.invalidate()
+  })
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
+const renderWorkspace = (resource: 'yaoguang' | 'yuheng') => {
+  const queryClient = new QueryClient()
+  const boundary = (workspace: 'yaoguang' | 'yuheng') => <QueryClientProvider client={queryClient}>
+    <AuthProvider resource={workspace}><Probe /></AuthProvider>
+  </QueryClientProvider>
+  const view = render(boundary(resource))
+  return {...view, queryClient, switchTo: (workspace: 'yaoguang' | 'yuheng') => view.rerender(boundary(workspace))}
+}
+
 describe('current application permission context', () => {
   it('loads identity and the same application snapshot without old bootstrap permission arrays', async () => {
-    render(<AuthProvider resource="yaoguang"><Probe /></AuthProvider>)
+    renderWorkspace('yaoguang')
     await screen.findByText('yaoguang:user-a')
     expect(workspaceAuth.yaoguang.identity).toHaveBeenCalledOnce()
     expect(workspaceAuth.yuheng.identity).not.toHaveBeenCalled()
@@ -35,34 +48,47 @@ describe('current application permission context', () => {
       : field === 'subject' ? {...valid, subject: 'other'}
       : {...valid, catalogScope: {...valid.catalogScope, ...(field === 'tenant' ? {tenantId: '2'} : field === 'application' ? {applicationCode: 'yuheng'} : {environment: 'prod'})}}
     vi.mocked(workspaceTransport.yaoguang.request).mockResolvedValue({success: true, data: value})
-    render(<AuthProvider resource="yaoguang"><Probe /></AuthProvider>)
+    renderWorkspace('yaoguang')
     await waitFor(() => expect(workspaceTransport.yaoguang.request).toHaveBeenCalledOnce())
     expect(screen.getByText('yaoguang:none')).toBeTruthy()
   })
   it('ignores a stale snapshot after a workspace switch', async () => {
     let resolveOld: (value: unknown) => void = () => {}
     vi.mocked(workspaceTransport.yuheng.request).mockImplementation(() => new Promise(resolve => { resolveOld = resolve }))
-    const view = render(<AuthProvider key="yuheng" resource="yuheng"><Probe /></AuthProvider>)
+    const view = renderWorkspace('yuheng')
     await waitFor(() => expect(workspaceTransport.yuheng.request).toHaveBeenCalledOnce())
-    view.rerender(<AuthProvider key="yaoguang" resource="yaoguang"><Probe /></AuthProvider>)
+    const capture = workspaceAuth.yuheng.context.capture()
+    view.queryClient.setQueryData(['old-workspace'], {secret: 'old-workspace-data'})
+    view.switchTo('yaoguang')
     await screen.findByText('yaoguang:user-a')
+    expect(capture.signal.aborted).toBe(true)
+    expect(view.queryClient.getQueryData(['old-workspace'])).toBeUndefined()
     await act(async () => resolveOld({success: true, data: snapshotFixture('yuheng')}))
     expect(screen.getByText('yaoguang:user-a')).toBeTruthy()
   })
   it('drops a late snapshot after logout and never restores old grants', async () => {
     let resolveOld: (value: unknown) => void = () => {}
     vi.mocked(workspaceTransport.yaoguang.request).mockImplementation(() => new Promise(resolve => { resolveOld = resolve }))
-    render(<AuthProvider resource="yaoguang"><Probe /></AuthProvider>)
+    renderWorkspace('yaoguang')
     await waitFor(() => expect(workspaceTransport.yaoguang.request).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByText('logout'))
-    await waitFor(() => expect(workspaceAuth.yaoguang.logout).toHaveBeenCalledOnce())
+    await waitFor(() => expect(workspaceOAuth.logout).toHaveBeenCalledOnce())
     await act(async () => resolveOld({success: true, data: snapshotFixture('yaoguang')}))
     expect(screen.getByText('yaoguang:none')).toBeTruthy()
   })
   it('clears an accepted view when the shared request epoch changes', async () => {
-    render(<AuthProvider resource="yaoguang"><Probe /></AuthProvider>)
+    renderWorkspace('yaoguang')
     await screen.findByText('yaoguang:user-a')
     act(() => workspaceAuth.yaoguang.context.invalidate())
     expect(screen.getByText('yaoguang:none')).toBeTruthy()
   })
+})
+
+it('fails closed before any workspace dispatches without its verified Resource grant', async () => {
+  const {createWorkspaceTransport} = await import('./authTransport')
+  const fetcher = vi.fn<typeof fetch>(() => Promise.resolve(Response.json({success: true})))
+  const statuses = await Promise.all((['yuheng', 'yaoguang', 'mcp-runtime'] as const).map(workspace =>
+    createWorkspaceTransport(workspace, fetcher).request('/api/v1/authorization/effective-permissions')
+      .then(() => undefined, (error: {status?: number}) => error.status)))
+  expect({statuses, destinations: fetcher.mock.calls.map(([url]) => url)}).toEqual({statuses: [401,401,401], destinations: []})
 })

@@ -4,13 +4,14 @@ import { Alert, Button, Card, Descriptions, Drawer, Input, Modal, Space, Table, 
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
-import type { ReleaseAttempt, ReleaseTarget } from '../../api/types'
+import type { ReleaseAttempt, ReleaseClusterTarget, ReleaseExposureOutcome, ReleaseTarget } from '../../api/types'
 import { createLogicalTrace } from '../../api/trace'
 import { useCapability } from '../../app/capabilities'
 import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
-import { shouldPollRelease } from './releaseState'
+import { ExposureStatePanel } from '../exposures/ExposureStatePanel'
+import { hasNativeRelease, releaseOutcome, shouldPollRelease } from './releaseState'
 
 export const ReleaseDetailPage = () => {
   const { groupId = '', releaseId = '' } = useParams()
@@ -18,6 +19,10 @@ export const ReleaseDetailPage = () => {
   const canPublish = useCapability('yuheng.button.ReleaseDetailPage.canPublish')
   const canRollbackFieldsWritable = useWritableFields('GatewayReleaseRollbackRequestDTO')
   const canRollback = useCapability('yuheng.button.ReleaseDetailPage.canRollback') && canRollbackFieldsWritable
+  const canReadExposure = useCapability('yuheng.page.yuheng.groups.groupId.releases.releaseId')
+  const exposureFieldsWritable = useWritableFields('GatewayUrlExposureStateRequestDTO')
+  const canChangeExposure = useCapability('yuheng.button.ReleaseDetailPage.canChangeExposure')
+  const canReopenExposure = useCapability('yuheng.button.ReleaseDetailPage.canReopenExposure')
   const [visible, setVisible] = useState(document.visibilityState === 'visible')
   const [rollbackOpen, setRollbackOpen] = useState(false)
   const [diffOpen, setDiffOpen] = useState(false)
@@ -32,6 +37,7 @@ export const ReleaseDetailPage = () => {
     queryKey: ['release', releaseId],
     queryFn: ({ signal }) => gatewayApi.release(releaseId, signal),
     enabled: Boolean(releaseId),
+    refetchOnWindowFocus: 'always',
     refetchInterval: (query) =>
       shouldPollRelease(query.state.data, visible) ? 2_000 : false,
   })
@@ -51,7 +57,7 @@ export const ReleaseDetailPage = () => {
     onMutate: () => setActionError(undefined),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['release', releaseId] })
-      void message.success('已新增 Retry Attempt；原 Target 证据保持不变')
+      void message.success('已提交重试，等待当前集群观测')
     },
     onError: (error) => setActionError(error instanceof Error ? error.message : 'Retry 失败'),
   })
@@ -74,8 +80,11 @@ export const ReleaseDetailPage = () => {
   if (release.isLoading) return <LoadingBlock />
   if (release.error || !release.data) return <QueryFailure error={release.error} />
   const status = release.data.status.toUpperCase()
-  const retryable = ['FAILED', 'TIMEOUT', 'UNKNOWN'].includes(status)
-  const rollbackSource = status === 'SUCCESS' && !release.data.partialApplied
+  const native = hasNativeRelease(release.data)
+  const outcome = releaseOutcome(release.data)
+  const retryable = native && ['FAILED', 'TIMEOUT', 'UNKNOWN'].includes(status)
+  const rollbackSource = native && outcome === 'SUCCESS'
+  const exposures = release.data.exposureOutcomes ?? []
   const recoveryMessage = release.data.partialApplied
     ? '该 Release 存在部分生效，不能视为成功。'
     : status === 'FAILED'
@@ -94,8 +103,8 @@ export const ReleaseDetailPage = () => {
           showIcon
           title={recoveryMessage}
           description={retryable
-            ? '请核对 Target ACK、结构化 Diff 和审计记录；确认后可使用原 Release 内容和原 Target 重试。'
-            : '请核对 Target ACK、结构化 Diff 和审计记录；当前状态不允许重试。'}
+            ? '请核对当前集群证据、结构化 Diff 和审计记录后重试此发布。'
+            : '请核对集群证据及审计记录。'}
           action={canPublish && retryable ? (
             <Button size="small" disabled={retry.isPending} onClick={() => retry.mutate()}>
               重试该 Release
@@ -105,7 +114,9 @@ export const ReleaseDetailPage = () => {
       )}
       <Card className="section-row">
         <Descriptions column={2}>
-          <Descriptions.Item label="状态"><StatusTag status={release.data.status} partialApplied={release.data.partialApplied} /></Descriptions.Item>
+          <Descriptions.Item label="当前发布证据"><StatusTag status={outcome === 'HISTORICAL' ? 'UNKNOWN' :
+            status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : status} partialApplied={release.data.partialApplied} /></Descriptions.Item>
+          {!native && <Descriptions.Item label="历史发布状态">{release.data.status}</Descriptions.Item>}
           <Descriptions.Item label="Change ID">{release.data.changeId ?? '-'}</Descriptions.Item>
           <Descriptions.Item label="Draft Revision">{release.data.draftRevision}</Descriptions.Item>
           <Descriptions.Item label="Rollback Of">{release.data.rollbackOfReleaseId ?? '-'}</Descriptions.Item>
@@ -116,7 +127,7 @@ export const ReleaseDetailPage = () => {
             查看 Release Diff
           </Button>
           <Button disabled={!canPublish || !retryable || retry.isPending} loading={retry.isPending} onClick={() => retry.mutate()}>
-            使用原 Release 内容和原 Target 重试
+            重试当前发布
           </Button>
           <Button danger disabled={!canRollback || !rollbackSource || rollback.isPending} onClick={() => {
             setActionError(undefined)
@@ -127,10 +138,43 @@ export const ReleaseDetailPage = () => {
         </Space>
         {actionError && <Alert className="section-row" type="warning" showIcon title={actionError} />}
       </Card>
+      {!native && <Alert className="section-row" type="info" title="历史记录仅供审计，当前集群状态未知" />}
+      {native && (
+        <Card title="Kubernetes 集群目标" className="section-row">
+          <Table<ReleaseClusterTarget>
+            rowKey={target => target.clusterId + '/' + target.namespace + '/' + target.name}
+            dataSource={release.data.clusterTargets ?? []}
+            pagination={false}
+            columns={[
+              {title: '集群', dataIndex: 'clusterId'},
+              {title: '资源', render: (_, target) => target.kind + ' ' + target.namespace + '/' + target.name},
+              {title: 'UID', dataIndex: 'uid'},
+              {title: 'Kubernetes 世代', dataIndex: 'metadataGeneration'},
+              {title: '资源版本', dataIndex: 'resourceVersion'},
+              {title: '观测', render: (_, target) => target.converged ? '已收敛' : '尚待证据'},
+            ]}
+          />
+        </Card>
+      )}
+      {exposures.length > 0 && <Card title="发布 URL" className="section-row">
+        <Table<ReleaseExposureOutcome> rowKey="exposureId" dataSource={exposures} pagination={false}
+          columns={[
+            {title: 'URL 标识', dataIndex: 'exposureId'},
+            {title: '期望世代', dataIndex: 'desiredGeneration'},
+            {title: '观测世代', dataIndex: 'observedGeneration'},
+            {title: '当前期望', dataIndex: 'effectiveState'},
+            {title: '发布结果', render: (_, exposure) => exposure.result ?? '等待观测'},
+            {title: '错误码', dataIndex: 'errorCode'},
+          ]}
+          expandable={{expandedRowRender: exposure => <ExposureStatePanel key={exposure.exposureId}
+            exposureId={exposure.exposureId} canRead={canReadExposure} canWrite={canChangeExposure && exposureFieldsWritable}
+            canReopen={canReopenExposure} />}}
+        />
+      </Card>}
       <Tabs
         items={(release.data.attempts ?? []).map((attempt: ReleaseAttempt) => ({
           key: String(attempt.attemptNo),
-          label: `Attempt ${attempt.attemptNo}`,
+          label: `历史 Attempt ${attempt.attemptNo}`,
           children: (
             <Card>
               <Descriptions>
@@ -147,7 +191,7 @@ export const ReleaseDetailPage = () => {
                   { title: 'Engine Role', render: (_, target) => target.engineRole ?? 'UNKNOWN' },
                   { title: 'Engine Instance', dataIndex: 'instanceId' },
                   { title: 'Lease', dataIndex: 'leaseId' },
-                  { title: 'ACK', render: (_, target) => <StatusTag status={target.status} /> },
+                  { title: '历史 ACK', render: (_, target) => <StatusTag status={target.status} /> },
                   { title: 'Applied Version', dataIndex: 'appliedVersion' },
                   { title: 'Artifact SHA', dataIndex: 'appliedArtifactSha256' },
                   { title: '错误码', dataIndex: 'errorCode' },
@@ -159,9 +203,6 @@ export const ReleaseDetailPage = () => {
         }))}
       />
       <JsonPanel title="Validation Report" value={release.data.validationReport} />
-      {release.data.structuredDiff.mcp !== undefined && (
-        <JsonPanel title="MCP Unified Release Diff" value={release.data.structuredDiff.mcp} />
-      )}
       <JsonPanel title="Structured Diff" value={release.data.structuredDiff} />
       <Drawer
         title="Release Diff"

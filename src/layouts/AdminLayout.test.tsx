@@ -90,4 +90,10 @@ describe('AdminLayout', () => {
     renderLayout('/operations/op-1')
     expect(screen.getByText('接口目录').closest('.ant-menu-item')).toHaveClass('ant-menu-item-selected')
   })
+  it('keeps MCP access management selected on an SI deep link', () => {
+    renderLayout('/mcp/servers/1/21')
+    expect(screen.getByText('MCP Control Plane').closest('.ant-menu-item')).toHaveClass('ant-menu-item-selected')
+    expect(screen.queryByText('Remote Providers')).not.toBeInTheDocument()
+  })
+
 })

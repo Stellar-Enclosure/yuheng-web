@@ -241,8 +241,8 @@ export const LlmConfigurationPage = () => {
       <Alert
         type="info"
         showIcon
-        title="渠道与模型 alias 是独立字典"
-        description="页面只显示部署引用名，密钥解析值永不返回前端；配置变更的并发只由 expectedRevision 控制。"
+        title="模型执行状态未知"
+        description="此处管理渠道、模型及其配置版本。模型请求由独立的模型接入服务处理，配置列表未提供执行服务的加载观测。"
       />
       <Tabs
         activeKey={tab}
@@ -305,7 +305,7 @@ export const LlmConfigurationPage = () => {
                     },
                     {title: '并发', dataIndex: 'maxConcurrent'},
                     {
-                      title: '状态',
+                      title: '配置状态',
                       render: (_, record) => (
                         <Tag>{record.enabled ? '已启用' : '已停用'}</Tag>
                       ),
@@ -428,7 +428,7 @@ export const LlmConfigurationPage = () => {
                       render: (_, record) => record.routes.length,
                     },
                     {
-                      title: '状态',
+                      title: '配置状态',
                       render: (_, record) => <Tag>{record.enabled ? '已启用' : '已停用'}</Tag>,
                     },
                     {title: '版本', dataIndex: 'revision'},

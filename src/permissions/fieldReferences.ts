@@ -2,6 +2,14 @@ import {defineResourceReferences} from '@stellar-enclosure/stellar-enclosure-web
 
 export const fieldReferences = defineResourceReferences([
   {
+    "key": "yuheng.field.GatewayUrlExposureStateRequestDTO.state",
+    "usage": "FORM_FIELD"
+  },
+  {
+    "key": "yuheng.field.GatewayUrlExposureStateRequestDTO.changeReason",
+    "usage": "FORM_FIELD"
+  },
+  {
     "key": "yuheng.field.GatewayApplicationCreateRequestDTO.applicationCode",
     "usage": "FORM_FIELD"
   },
@@ -390,106 +398,6 @@ export const fieldReferences = defineResourceReferences([
     "usage": "FORM_FIELD"
   },
   {
-    "key": "yuheng.field.McpApprovalRequestDTO.arguments",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpApprovalRequestDTO.serverCode",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpApprovalRequestDTO.toolName",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpApprovalRequestDTO.ttlSeconds",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.allowedOrigins",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.appCode",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.artifact",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.contentSecurityPolicy",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.displayName",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.mimeType",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.permissions",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.resourceUri",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpArtifactUploadCommandDTO.version",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.content",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.enabled",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.name",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpCapabilityRequestDTO.serverId",
-    "usage": "FORM_FIELD"
-  },
-  {
     "key": "yuheng.field.McpManagedToolOverrideRequestDTO.additionalPermissions",
     "usage": "FORM_FIELD"
   },
@@ -522,214 +430,6 @@ export const fieldReferences = defineResourceReferences([
     "usage": "FORM_FIELD"
   },
   {
-    "key": "yuheng.field.McpProtocolInspectRequestDTO.dialect",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpProtocolInspectRequestDTO.method",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpProtocolInspectRequestDTO.params",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.capabilityFingerprint",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.content",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.enabled",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.namespace",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.providerId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteMountRequestDTO.serverId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.content",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.enabled",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteProviderRequestDTO.providerCode",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.annotations",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.description",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.enabled",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.idempotent",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.inputSchema",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.name",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.outputSchema",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.remoteMountId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.requiredPermissions",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.riskLevel",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpRemoteToolRequestDTO.serverId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerMutationRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerMutationRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerMutationRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerMutationRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.changeReason",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.description",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.dialects",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.displayName",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.enabled",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.expectedDraftRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.gatewayGroupId",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.instructions",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.listCacheTtlSeconds",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.resourceUri",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpServerRequestDTO.serverCode",
-    "usage": "FORM_FIELD"
-  },
-  {
-    "key": "yuheng.field.McpTaskCancelRequestDTO.expectedRevision",
-    "usage": "FORM_FIELD"
-  },
-  {
     "key": "yuheng.field.McpToolMutationRequestDTO.changeReason",
     "usage": "FORM_FIELD"
   },
@@ -748,6 +448,10 @@ export const fieldReferences = defineResourceReferences([
 ] as const)
 
 export const inputFields = {
+  "GatewayUrlExposureStateRequestDTO": [
+    "yuheng.field.GatewayUrlExposureStateRequestDTO.state",
+    "yuheng.field.GatewayUrlExposureStateRequestDTO.changeReason"
+  ],
   "GatewayApplicationCreateRequestDTO": [
     "yuheng.field.GatewayApplicationCreateRequestDTO.applicationCode",
     "yuheng.field.GatewayApplicationCreateRequestDTO.bizCode",
@@ -879,37 +583,6 @@ export const inputFields = {
     "yuheng.field.LlmRouteBindingDTO.upstreamModel",
     "yuheng.field.LlmRouteBindingDTO.weight"
   ],
-  "McpApprovalRequestDTO": [
-    "yuheng.field.McpApprovalRequestDTO.arguments",
-    "yuheng.field.McpApprovalRequestDTO.serverCode",
-    "yuheng.field.McpApprovalRequestDTO.toolName",
-    "yuheng.field.McpApprovalRequestDTO.ttlSeconds"
-  ],
-  "McpArtifactUploadCommandDTO": [
-    "yuheng.field.McpArtifactUploadCommandDTO.allowedOrigins",
-    "yuheng.field.McpArtifactUploadCommandDTO.appCode",
-    "yuheng.field.McpArtifactUploadCommandDTO.artifact",
-    "yuheng.field.McpArtifactUploadCommandDTO.changeReason",
-    "yuheng.field.McpArtifactUploadCommandDTO.contentSecurityPolicy",
-    "yuheng.field.McpArtifactUploadCommandDTO.displayName",
-    "yuheng.field.McpArtifactUploadCommandDTO.expectedDraftRevision",
-    "yuheng.field.McpArtifactUploadCommandDTO.expectedRevision",
-    "yuheng.field.McpArtifactUploadCommandDTO.gatewayGroupId",
-    "yuheng.field.McpArtifactUploadCommandDTO.mimeType",
-    "yuheng.field.McpArtifactUploadCommandDTO.permissions",
-    "yuheng.field.McpArtifactUploadCommandDTO.resourceUri",
-    "yuheng.field.McpArtifactUploadCommandDTO.version"
-  ],
-  "McpCapabilityRequestDTO": [
-    "yuheng.field.McpCapabilityRequestDTO.changeReason",
-    "yuheng.field.McpCapabilityRequestDTO.content",
-    "yuheng.field.McpCapabilityRequestDTO.enabled",
-    "yuheng.field.McpCapabilityRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpCapabilityRequestDTO.expectedRevision",
-    "yuheng.field.McpCapabilityRequestDTO.gatewayGroupId",
-    "yuheng.field.McpCapabilityRequestDTO.name",
-    "yuheng.field.McpCapabilityRequestDTO.serverId"
-  ],
   "McpManagedToolOverrideRequestDTO": [
     "yuheng.field.McpManagedToolOverrideRequestDTO.additionalPermissions",
     "yuheng.field.McpManagedToolOverrideRequestDTO.changeReason",
@@ -919,72 +592,6 @@ export const inputFields = {
     "yuheng.field.McpManagedToolOverrideRequestDTO.gatewayGroupId",
     "yuheng.field.McpManagedToolOverrideRequestDTO.minimumRiskLevel",
     "yuheng.field.McpManagedToolOverrideRequestDTO.serverId"
-  ],
-  "McpProtocolInspectRequestDTO": [
-    "yuheng.field.McpProtocolInspectRequestDTO.dialect",
-    "yuheng.field.McpProtocolInspectRequestDTO.method",
-    "yuheng.field.McpProtocolInspectRequestDTO.params"
-  ],
-  "McpRemoteMountRequestDTO": [
-    "yuheng.field.McpRemoteMountRequestDTO.capabilityFingerprint",
-    "yuheng.field.McpRemoteMountRequestDTO.changeReason",
-    "yuheng.field.McpRemoteMountRequestDTO.content",
-    "yuheng.field.McpRemoteMountRequestDTO.enabled",
-    "yuheng.field.McpRemoteMountRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpRemoteMountRequestDTO.expectedRevision",
-    "yuheng.field.McpRemoteMountRequestDTO.gatewayGroupId",
-    "yuheng.field.McpRemoteMountRequestDTO.namespace",
-    "yuheng.field.McpRemoteMountRequestDTO.providerId",
-    "yuheng.field.McpRemoteMountRequestDTO.serverId"
-  ],
-  "McpRemoteProviderRequestDTO": [
-    "yuheng.field.McpRemoteProviderRequestDTO.changeReason",
-    "yuheng.field.McpRemoteProviderRequestDTO.content",
-    "yuheng.field.McpRemoteProviderRequestDTO.enabled",
-    "yuheng.field.McpRemoteProviderRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpRemoteProviderRequestDTO.expectedRevision",
-    "yuheng.field.McpRemoteProviderRequestDTO.gatewayGroupId",
-    "yuheng.field.McpRemoteProviderRequestDTO.providerCode"
-  ],
-  "McpRemoteToolRequestDTO": [
-    "yuheng.field.McpRemoteToolRequestDTO.annotations",
-    "yuheng.field.McpRemoteToolRequestDTO.changeReason",
-    "yuheng.field.McpRemoteToolRequestDTO.description",
-    "yuheng.field.McpRemoteToolRequestDTO.enabled",
-    "yuheng.field.McpRemoteToolRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpRemoteToolRequestDTO.expectedRevision",
-    "yuheng.field.McpRemoteToolRequestDTO.gatewayGroupId",
-    "yuheng.field.McpRemoteToolRequestDTO.idempotent",
-    "yuheng.field.McpRemoteToolRequestDTO.inputSchema",
-    "yuheng.field.McpRemoteToolRequestDTO.name",
-    "yuheng.field.McpRemoteToolRequestDTO.outputSchema",
-    "yuheng.field.McpRemoteToolRequestDTO.remoteMountId",
-    "yuheng.field.McpRemoteToolRequestDTO.requiredPermissions",
-    "yuheng.field.McpRemoteToolRequestDTO.riskLevel",
-    "yuheng.field.McpRemoteToolRequestDTO.serverId"
-  ],
-  "McpServerMutationRequestDTO": [
-    "yuheng.field.McpServerMutationRequestDTO.changeReason",
-    "yuheng.field.McpServerMutationRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpServerMutationRequestDTO.expectedRevision",
-    "yuheng.field.McpServerMutationRequestDTO.gatewayGroupId"
-  ],
-  "McpServerRequestDTO": [
-    "yuheng.field.McpServerRequestDTO.changeReason",
-    "yuheng.field.McpServerRequestDTO.description",
-    "yuheng.field.McpServerRequestDTO.dialects",
-    "yuheng.field.McpServerRequestDTO.displayName",
-    "yuheng.field.McpServerRequestDTO.enabled",
-    "yuheng.field.McpServerRequestDTO.expectedDraftRevision",
-    "yuheng.field.McpServerRequestDTO.expectedRevision",
-    "yuheng.field.McpServerRequestDTO.gatewayGroupId",
-    "yuheng.field.McpServerRequestDTO.instructions",
-    "yuheng.field.McpServerRequestDTO.listCacheTtlSeconds",
-    "yuheng.field.McpServerRequestDTO.resourceUri",
-    "yuheng.field.McpServerRequestDTO.serverCode"
-  ],
-  "McpTaskCancelRequestDTO": [
-    "yuheng.field.McpTaskCancelRequestDTO.expectedRevision"
   ],
   "McpToolMutationRequestDTO": [
     "yuheng.field.McpToolMutationRequestDTO.changeReason",

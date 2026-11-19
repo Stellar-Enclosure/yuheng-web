@@ -1,11 +1,10 @@
-import {useWritableFields} from '../../permissions/FieldCatalog'
-import { useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, InputNumber, Space, Typography } from 'antd'
-import { useState } from 'react'
-import { gatewayApi } from '../../api/gatewayApi'
-import { useCapability } from '../../app/capabilities'
-import { QueryFailure } from '../../components/QueryState'
-import { parseJsonObject } from './mcpValidation'
+import {Alert, Button, Form, Input, InputNumber, Space, Typography} from 'antd'
+import {useEffect, useRef, useState} from 'react'
+import {mcpApprovalScope, mcpRuntimeApi} from '../../api/mcpRuntimeApi'
+import type {McpApproval} from '../../api/types'
+import {useMcpRuntimeGrant} from '../../auth/AuthContext'
+import {QueryFailure} from '../../components/QueryState'
+import {parseJsonObject} from './mcpValidation'
 
 type ApprovalForm = {
   toolName: string
@@ -13,87 +12,69 @@ type ApprovalForm = {
   ttlSeconds: number
 }
 
-export const McpApprovalPanel = ({
-  serverId,
-  gatewayGroupId,
-  serverCode,
-}: {
-  serverId: string
-  gatewayGroupId: string
-  serverCode: string
-}) => {
-  const canApproveFieldsWritable = useWritableFields('McpApprovalRequestDTO')
-  const canApprove = useCapability('yuheng.button.McpApprovalPanel.canApprove') && canApproveFieldsWritable
-  const [form] = Form.useForm<ApprovalForm>()
-  const [visibleToken, setVisibleToken] = useState<string>()
-  const tools = useQuery({
-    queryKey: ['mcp-tool-references', gatewayGroupId, serverId],
-    queryFn: ({ signal }) => gatewayApi.mcpToolReferences(gatewayGroupId, serverId, signal),
-  })
-  const issue = useMutation({
-    mutationFn: (values: ApprovalForm) => gatewayApi.issueMcpApproval({
-      serverCode,
-      toolName: values.toolName,
-      arguments: parseJsonObject(values.arguments, 'Tool Arguments'),
-      ttlSeconds: values.ttlSeconds,
-    }),
-    onSuccess: (approval) => setVisibleToken(approval.approvalToken),
-  })
+export const McpApprovalPanel = ({serverCode}: {readonly serverCode: string}) => {
+  const runtime = useMcpRuntimeGrant()
+  const canApprove = runtime.hasScope(mcpApprovalScope)
+  if (!canApprove || !runtime.actor) return <Alert type="info" title="签发 Approval 需要 MCP 执行资源授权" description={runtime.error}
+    action={<Button loading={runtime.pending} onClick={() => void runtime.authorize()}>授权审批</Button>} />
+  return <AuthorizedApproval key={runtime.epoch} serverCode={serverCode} actor={runtime.actor} />
+}
 
-  return (
-    <section>
-      <Alert
-        type="warning"
-        showIcon
-        title="Approval Token 与当前用户、租户、客户端、Tool 和参数摘要绑定，最长有效 300 秒。"
-        description="Token 只显示一次；本页面不会把它写入日志或浏览器持久存储。"
-        style={{ marginBottom: 16 }}
-      />
-      {!canApprove ? (
-        <Typography.Text type="secondary">当前账号缺少 yuheng:mcp:approve 能力。</Typography.Text>
-      ) : (
-        <Form disabled={!canApprove}
-          form={form}
-          layout="vertical"
-          initialValues={{ arguments: '{}', ttlSeconds: 120 }}
-          onFinish={(values) => {if (!canApprove) return;
-            setVisibleToken(undefined)
-            issue.mutate(values)
-          }}
-        >
-          <Form.Item name="toolName" label="High-Risk Tool" rules={[{ required: true }]}>
-            <Input list="mcp-approval-tools" />
-          </Form.Item>
-          <datalist id="mcp-approval-tools">
-            {(tools.data ?? [])
-              .filter((tool) => tool.enabled && ['HIGH', 'CRITICAL'].includes(tool.riskLevel))
-              .map((tool) => <option key={tool.name} value={tool.name} />)}
-          </datalist>
-          <Form.Item name="arguments" label="Tool Arguments JSON" rules={[{ required: true }]}>
-            <Input.TextArea rows={8} />
-          </Form.Item>
-          <Form.Item name="ttlSeconds" label="TTL（秒）" rules={[{ required: true }]}>
-            <InputNumber min={1} max={300} />
-          </Form.Item>
-          <Button type="primary" htmlType="submit" loading={issue.isPending}>签发 Approval</Button>
-        </Form>
-      )}
-      {issue.error && <QueryFailure error={issue.error} />}
-      {issue.data && visibleToken && (
-        <Alert
-          type="success"
-          showIcon
-          title="Approval Token（仅显示一次）"
-          description={(
-            <Space orientation="vertical">
-              <Typography.Text copyable={{ text: visibleToken }} code>{visibleToken}</Typography.Text>
-              <Typography.Text>过期时间：{issue.data.expiresAt}</Typography.Text>
-              <Button onClick={() => setVisibleToken(undefined)}>已安全保存，隐藏 Token</Button>
-            </Space>
-          )}
-          style={{ marginTop: 16 }}
-        />
-      )}
-    </section>
-  )
+function AuthorizedApproval({serverCode, actor}: {
+  readonly serverCode: string
+  readonly actor: Parameters<typeof mcpRuntimeApi.issueApproval>[0]
+}) {
+  const [approval, setApproval] = useState<McpApproval>()
+  const [error, setError] = useState<unknown>()
+  const [pending, setPending] = useState(false)
+  const inFlight = useRef(false)
+  useEffect(() => {
+    if (!approval) return
+    const expiration = Date.parse(approval.expiresAt)
+    const timer = setTimeout(() => setApproval(undefined), Math.min(300_000, Math.max(0, expiration - Date.now())))
+    return () => clearTimeout(timer)
+  }, [approval])
+  const issue = async (values: ApprovalForm) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setPending(true)
+    setApproval(undefined)
+    setError(undefined)
+    try {
+      const result = await mcpRuntimeApi.issueApproval(actor, {
+        serverCode, toolName: values.toolName, arguments: parseJsonObject(values.arguments, 'Tool Arguments'),
+        ttlSeconds: values.ttlSeconds,
+      })
+      if (Date.parse(result.expiresAt) > Date.now()) setApproval(result)
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      inFlight.current = false
+      setPending(false)
+    }
+  }
+
+  return <section>
+    <Alert type="info" title="Approval Token 绑定当前用户、租户、客户端、工具及参数摘要，最长有效 300 秒。" />
+    <Form<ApprovalForm> layout="vertical" initialValues={{arguments: '{}', ttlSeconds: 120}}
+      onFinish={values => void issue(values)}>
+      <Form.Item name="toolName" label="高风险工具" rules={[{required: true}]}>
+        <Input />
+      </Form.Item>
+      <Form.Item name="arguments" label="工具参数 JSON" rules={[{required: true}]}>
+        <Input.TextArea rows={8} />
+      </Form.Item>
+      <Form.Item name="ttlSeconds" label="TTL（秒）" rules={[{required: true}]}>
+        <InputNumber min={1} max={300} />
+      </Form.Item>
+      <Button type="primary" htmlType="submit" loading={pending}>签发 Approval</Button>
+    </Form>
+    {error != null && <QueryFailure error={error} />}
+    {approval && <Alert type="success" title="Approval Token"
+      description={<Space orientation="vertical">
+        <Typography.Text copyable={{text: approval.approvalToken}} code>{approval.approvalToken}</Typography.Text>
+        <Typography.Text>过期时间（UTC） {approval.expiresAt}</Typography.Text>
+        <Button onClick={() => setApproval(undefined)}>隐藏 Token</Button>
+      </Space>} />}
+  </section>
 }

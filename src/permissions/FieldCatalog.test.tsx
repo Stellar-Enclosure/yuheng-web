@@ -32,4 +32,20 @@ describe('complete-replacement field experience', () => {
     state.authorization = authorizationFixture('yuheng', ['yuheng:llm:read'])
     expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(catalog)}).result.current).toBe(false)
   })
+  it('requires independent write bindings for state and reason and retires native MCP form fields', () => {
+    const code = 'yuheng:exposures:write'
+    const authorization = authorizationFixture('yuheng', [code])
+    state.authorization = authorization
+    const keys = inputFields.GatewayUrlExposureStateRequestDTO
+    expect(keys).toEqual(['yuheng.field.GatewayUrlExposureStateRequestDTO.state', 'yuheng.field.GatewayUrlExposureStateRequestDTO.changeReason'])
+    const fields = Object.fromEntries(keys.map(key => [key, {access: 'PROTECTED', inputBinding: true,
+      fieldPolicy: {valueType: 'STRING', write: {mode: 'ALL', codes: [code]}}}])) as BackendFieldCatalog['fields']
+    const catalog = {catalogScope: authorization.snapshot.catalogScope, catalogVersion: authorization.snapshot.catalogVersion, fields}
+    const useExposureFieldsWritable = () => useWritableFields('GatewayUrlExposureStateRequestDTO')
+    expect(renderHook(useExposureFieldsWritable, {wrapper: wrapper(catalog)}).result.current).toBe(true)
+    const reasonDenied = {...catalog, fields: {...fields, [keys[1]]: {...fields[keys[1]], inputBinding: false}}}
+    expect(renderHook(useExposureFieldsWritable, {wrapper: wrapper(reasonDenied)}).result.current).toBe(false)
+    expect(inputFields).not.toHaveProperty('McpServerRequestDTO')
+  })
+
 })

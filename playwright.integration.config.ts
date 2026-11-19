@@ -182,7 +182,7 @@ function object(value: unknown): Record<string, unknown> {
 }
 
 function text(value: unknown): string {
-  if (typeof value !== 'string' || !value || /[\u0000-\u001f]/.test(value)) rejected('XINGYUAN_INPUT_INVALID')
+  if (typeof value !== 'string' || !value || [...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) rejected('XINGYUAN_INPUT_INVALID')
   return value
 }
 
@@ -313,10 +313,63 @@ export function loadIntegrationInputs(): IntegrationInputs {
     runtimeProbe, timeoutMs: (seconds as number) * 1000 }
 }
 
+export type CiliumBrowserInputs = {
+  webUrl: string
+  apiBaseUrl: string
+  issuer: string
+  tenantId: string
+  clientId: string
+  resource: string
+  callbackUrl: string
+  scopes: string[]
+  username: string
+  passwordFile: string
+  root: string
+}
+
+export function loadCiliumBrowserInputs(): CiliumBrowserInputs {
+  if (process.env.XINGYUAN_ISOLATED_INTEGRATION !== 'true' || process.env.DEBUG || process.env.PWDEBUG
+    || process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') rejected()
+  const file = process.env.XINGYUAN_CILIUM_BROWSER_MANIFEST
+  if (!file) rejected('XINGYUAN_INPUT_UNAVAILABLE')
+  const root = dirname(file)
+  const manifest = readIntegrationJson(readPrivateFile(file, root, 16_384))
+  const https = (value: unknown) => {
+    const target = text(value)
+    let url: URL
+    try {url = new URL(target)} catch {rejected()}
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+      || url.href !== target && url.href !== target + '/') rejected()
+    return url
+  }
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.scopes) || !manifest.scopes.includes('openid')
+    || manifest.scopes.includes('offline_access') || manifest.scopes.length > 32) rejected()
+  const scopes = manifest.scopes.map(text)
+  const tenantId = text(manifest.tenantId)
+  const issuer = https(manifest.issuer)
+  const web = https(manifest.webUrl)
+  const target = https(manifest.apiBaseUrl)
+  https(manifest.resource)
+  const callback = https(manifest.callbackUrl)
+  const clientId = text(manifest.clientId)
+  if (!/^[1-9][0-9]{0,18}$/.test(tenantId) || issuer.pathname !== `/tenants/${tenantId}`
+    || !/^[A-Za-z0-9._-]{1,128}$/.test(clientId) || !web.pathname.endsWith('/dashboard')
+    || callback.origin !== web.origin || !callback.pathname.startsWith(web.pathname.slice(0, -'dashboard'.length) + 'auth/oidc/callback/')
+    || !/\/auth\/oidc\/callback\/[A-Za-z0-9._-]{1,128}$/.test(callback.pathname)) rejected()
+  const passwordFile = text(manifest.passwordFile)
+  if (!passwordFile.startsWith(root + '/') || !isAbsolute(passwordFile) || resolve(passwordFile) !== passwordFile) rejected()
+  return {webUrl: web.href, apiBaseUrl: target.href.replace(/\/$/, ''), issuer: issuer.href,
+    tenantId, clientId, resource: text(manifest.resource), callbackUrl: callback.href, scopes,
+    username: text(manifest.username), passwordFile, root}
+}
+
 const discovery = process.argv.includes('--list')
 const grepIndex = process.argv.indexOf('--grep')
 const cliSelection = grepIndex >= 0 && Boolean(process.argv[grepIndex + 1]?.includes('CLI-006'))
-const inputs = discovery ? undefined : loadIntegrationInputs()
+const nativeSelection = Boolean(process.env.XINGYUAN_CILIUM_BROWSER_MANIFEST)
+  || (!cliSelection && !process.env.XINGYUAN_INTEGRATION_MANIFEST)
+const inputs = discovery || nativeSelection ? undefined : loadIntegrationInputs()
+if (!discovery && nativeSelection) loadCiliumBrowserInputs()
 export function runtimeProbeInputs(manifest: Record<string, unknown>, root: string): { fixtureSha256: string; artifactSha256: string } | undefined {
   if (!Array.isArray(manifest.policyFiles)) rejected('XINGYUAN_INPUT_INVALID')
   const expectedPath = join(root, 'artifacts/task-runtime-probe.jar')
@@ -372,10 +425,10 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
-  grep: cliSelection ? /CLI-006:/ : /LIVE-/,
+  grep: nativeSelection ? /CILIUM-BROWSER:/ : cliSelection ? /CLI-006:/ : /LIVE-/,
   timeout: 900_000,
   reporter: [['list']],
-  outputDir: inputs ? join(inputs.root, 'artifacts/browser') : join(repository, '.runtime/xingyuan-plan-execution/browser-discovery-unused'),
+  outputDir: inputs ? join(inputs.root, 'artifacts/browser') : join(workspace, '.generated/playwright-integration'),
   use: {
     baseURL: 'https://127.0.0.1:28443',
     headless: true,

@@ -48,84 +48,6 @@ export type IssuedCredential = Credential & {
 
 export type GatewayEngineRole = 'API_RPC' | 'MCP'
 
-export const gatewayEngineRoleOf = (metadata: unknown): GatewayEngineRole | undefined => {
-  if (!metadata || typeof metadata !== 'object' || !('yuheng.engine.role' in metadata)) return undefined
-  const value = metadata['yuheng.engine.role']
-  if (typeof value !== 'string') return undefined
-  const role = value.trim()
-  return role === 'API_RPC' || role === 'MCP' ? role : undefined
-}
-
-export const normalizeEngineMetadata = (metadata: unknown): Readonly<Record<string, string>> => {
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return {}
-  return Object.fromEntries(Object.entries(metadata).filter((entry): entry is [string, string] =>
-    typeof entry[1] === 'string'))
-}
-
-export type EngineNode = {
-  appCode: string
-  env: string
-  namespace: string
-  instanceId: string
-  leaseId: string
-  host?: string
-  port?: number
-  leaseRole: string
-  status: string
-  registeredAt: string
-  lastHeartbeatAt: string
-  expireAt: string
-  observedAt: string
-  stale: boolean
-  readonly metadata: Readonly<Record<string, string>>
-}
-
-export type EngineNodeConsistency = Readonly<{
-  instanceId: string
-  leaseId: string
-  leaseStatus: string
-  status: string
-  reason?: string | null
-  activeReleaseId?: string | null
-  activeRuleVersion?: number | null
-  activeRuleChecksum?: string | null
-  lastApplyStatus?: string | null
-  lastAckAt?: string | null
-}>
-
-export type RuntimeConsistency = {
-  targetReleaseId?: string
-  targetReleaseStatus?: string
-  readyNodes: number
-  totalNodes: number
-  consistent: boolean
-  stale: boolean
-  source: string
-  observedAt: string
-  readonly nodes: readonly EngineNodeConsistency[]
-}
-
-export type ProviderInstance = {
-  serviceKey: string
-  protocol: 'HTTP' | 'RPC' | string
-  serviceName: string
-  group: string
-  version: string
-  instanceId: string
-  leaseId: string
-  host: string
-  port: number
-  region?: string
-  zone?: string
-  weight?: number
-  tags?: Record<string, string>
-  definitionSetId?: string
-  status: string
-  expireAt: string
-  observedAt: string
-  stale: boolean
-}
-
 export type OperationNode = {
   id: string
   operationKey: string
@@ -302,6 +224,7 @@ export type GatewayRouteContent = {
   host?: string
   httpMethod?: string
   pathPattern?: string
+  pathMatchType?: string
   accessZones?: string[]
   priority?: number
   transportPolicy?: GatewayRouteTransportPolicy
@@ -334,6 +257,16 @@ export type GatewayDraft = {
   updatedAt: string
 }
 
+export type GatewayDraftDiff = {
+  basedOnReleaseId?: string
+  revision?: number
+  routeCount?: number
+  policyCount?: number
+  draftSha256?: string
+  capabilityProfileId?: string
+  exposureIssues?: ValidationIssue[]
+}
+
 export type DraftMutationResult = {
   revision: number
   resourceId: string
@@ -353,6 +286,7 @@ export type ValidationReport = {
   warnings: ValidationIssue[]
 }
 
+/** Historical engine acknowledgment, retained for read-only audit. */
 export type ReleaseTarget = {
   engineRole?: GatewayEngineRole | null
   instanceId: string
@@ -375,6 +309,26 @@ export type ReleaseAttempt = {
   targets: ReleaseTarget[]
 }
 
+export type ReleaseExposureOutcome = {
+  exposureId: string
+  desiredGeneration: string
+  observedGeneration: string
+  effectiveState: string
+  result: string | null
+  errorCode: string | null
+}
+
+export type ReleaseClusterTarget = {
+  clusterId: string
+  kind: string
+  namespace: string
+  name: string
+  uid: string | null
+  metadataGeneration: string | null
+  resourceVersion: string | null
+  converged: boolean
+}
+
 export type GatewayRelease = {
   id: string
   gatewayGroupId: string
@@ -390,9 +344,12 @@ export type GatewayRelease = {
   createdAt: string
   updatedAt: string
   attempts?: ReleaseAttempt[]
+  exposureOutcomes?: ReleaseExposureOutcome[]
+  clusterTargets?: ReleaseClusterTarget[]
 }
 
 export type TraceSummary = {
+  eventId?: string
   traceId: string
   startedAt: string
   durationMs: number
@@ -400,8 +357,8 @@ export type TraceSummary = {
   gatewayGroupId: string
   operationKey: string
   statusCategory: string
-  engineInstanceId: string
-  providerService: string
+  engineInstanceId?: string | null
+  providerService?: string | null
 }
 
 export type AuditEntry = {
@@ -422,122 +379,11 @@ export type AuditEntry = {
   occurredAt: string
 }
 
-export type DashboardSummary = {
-  gatewayGroups: number
-  readyEngines: number
-  totalEngines: number
-  inconsistentGroups: number
-  activeProviders: number
-  abnormalProviders: number
-  releaseSuccessRate: number
-  requestSeries: Array<{
-    time: string
-    requests: number
-    errors: number
-    p50: number
-    p95: number
-    p99: number
-  }>
-  protocolCalls: Array<{ protocol: string; value: number }>
-}
-
-export type McpProtocolDialect =
-  | 'STABLE_2025_11_25'
-  | 'RC_2026_07_28'
-  | 'LEGACY_2024_SSE'
-
-export type McpServer = {
-  id: string
-  gatewayGroupId: string
-  serverCode: string
-  displayName: string
-  description?: string
-  instructions?: string
-  dialects: McpProtocolDialect[]
-  resourceUri: string
-  listCacheTtlSeconds: number
-  enabled: boolean
-  revision: number
-  createdAt?: string
-  updatedAt?: string
-}
-
-export type McpServerMutation = Omit<
-  McpServer,
-  'id' | 'revision' | 'createdAt' | 'updatedAt'
-> & {
-  expectedRevision: number
-  expectedDraftRevision: number
-  changeReason: string
-}
-
-export type McpCapabilityPlural =
-  | 'resources'
-  | 'resource-templates'
-  | 'prompts'
-  | 'task-policies'
-  | 'app-bindings'
-
-export type McpCapabilityKind =
-  | 'RESOURCE'
-  | 'RESOURCE_TEMPLATE'
-  | 'PROMPT'
-  | 'TASK_POLICY'
-  | 'APP_BINDING'
-
-export type McpCapabilityDraft = {
-  kind: McpCapabilityKind
-  id: string
-  gatewayGroupId: string
-  serverId: string
-  name: string
-  content: Record<string, unknown>
-  enabled: boolean
-  revision: number
-}
-
-export type McpCapabilityMutation = {
-  gatewayGroupId: string
-  serverId: string
-  name: string
-  content: Record<string, unknown>
-  enabled: boolean
-  expectedRevision: number
-  expectedDraftRevision: number
-  changeReason: string
-}
-
 export type McpMutationResult = {
   draftRevision: number
   resourceId: string
   resourceRevision: number
   replayed: boolean
-}
-
-export type McpValidationReport = {
-  valid: boolean
-  findings: Array<{
-    path: string
-    code: string
-    message: string
-  }>
-}
-
-export type McpCapabilityPreview = {
-  content: Record<string, unknown>
-  validation: McpValidationReport
-}
-
-export type McpProtocolInspection = {
-  path: string
-  headers: Record<string, string>
-  body: Record<string, unknown>
-  releaseCandidate: boolean
-}
-
-export type McpOperationOption = {
-  value: string
-  label: string
 }
 
 export type McpToolRiskLevel = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'
@@ -576,103 +422,6 @@ export type McpManagedToolOverrideMutation = {
   expectedRevision: number
   expectedDraftRevision: number
   changeReason: string
-}
-
-export type McpRemoteTool = {
-  id: string
-  gatewayGroupId: string
-  serverId: string
-  serverCode: string
-  name: string
-  description?: string
-  remoteMountId: string
-  inputSchema: Record<string, unknown>
-  outputSchema: Record<string, unknown>
-  annotations: Record<string, unknown>
-  requiredPermissions: string[]
-  riskLevel: McpToolRiskLevel
-  idempotent: boolean
-  enabled: boolean
-  revision: number
-}
-
-export type McpRemoteToolMutation = Omit<McpRemoteTool, 'id' | 'revision' | 'serverCode'> & {
-  expectedRevision: number
-  expectedDraftRevision: number
-  changeReason: string
-}
-
-export type McpToolReference = {
-  name: string
-  riskLevel: McpToolRiskLevel
-  enabled: boolean
-}
-
-export type McpRemoteProvider = {
-  id: string
-  gatewayGroupId: string
-  providerCode: string
-  content: Record<string, unknown>
-  enabled: boolean
-  revision: number
-}
-
-export type McpRemoteProviderMutation = Omit<
-  McpRemoteProvider,
-  'id' | 'revision'
-> & {
-  expectedRevision: number
-  expectedDraftRevision: number
-  changeReason: string
-}
-
-export type McpRemoteCapability = {
-  id: string
-  providerId: string
-  primitiveType: string
-  remoteName: string
-  descriptor: Record<string, unknown>
-  capabilityFingerprint: string
-  syncedAt: string
-}
-
-export type McpRemoteMount = {
-  id: string
-  gatewayGroupId: string
-  serverId: string
-  providerId: string
-  namespace: string
-  capabilityFingerprint: string
-  content: Record<string, unknown>
-  enabled: boolean
-  revision: number
-}
-
-export type McpRemoteMountMutation = Omit<
-  McpRemoteMount,
-  'id' | 'revision'
-> & {
-  expectedRevision: number
-  expectedDraftRevision: number
-  changeReason: string
-}
-
-export type McpAppArtifact = {
-  id: string
-  gatewayGroupId: string
-  appCode: string
-  version: string
-  displayName: string
-  resourceUri: string
-  artifactReference: string
-  sha256: string
-  sizeBytes: number
-  mimeType: string
-  contentSecurityPolicy: string
-  permissions: string[]
-  allowedOrigins: string[]
-  createdBy: string
-  createdAt: string
 }
 
 export type McpTask = {
@@ -719,3 +468,59 @@ export type AdminErrorBody = {
   traceId?: string
   errors?: ValidationIssue[]
 }
+
+export type TianshuMcpResource = {
+  id: string
+  bizCode: string
+  namespaceCode: string
+  envCode: string
+  appCode?: string
+  kind: 'MCP'
+  resourceKey: string
+  displayName: string
+  lifecycleStatus: 'PUBLISHED' | 'DEPRECATED'
+  currentVersionNo?: string
+}
+
+export type TianshuMcpVersion = {
+  id: string
+  resourceId: string
+  versionNo: string
+  kind: 'MCP'
+  envCode: string
+  digestSha256: string
+  publishedTime: string
+}
+
+export type TianshuMcpProtocol = {
+  version: string
+  transport: 'STDIO' | 'SSE' | 'STREAMABLE_HTTP'
+  endpoint?: string
+}
+
+export type TianshuMcpPage<T> = { records: T[]; page: { total: number } }
+
+export type McpSiServerPin = {
+  resourceId: string
+  versionId: string
+  versionNo: string
+  digestSha256: string
+  bizCode: string
+  namespaceCode: string
+  envCode: string
+  ownerAppCode?: string
+  resourceKey: string
+}
+
+export type McpApiMapping = {
+  siServer: McpSiServerPin
+  sourceOperation: { operationId: string; operationKey: string; definitionDigest: string }
+  additionalPermissions: string[]
+  minimumRiskLevel?: McpToolRiskLevel
+  disabled: boolean
+}
+
+export const isDigest = (input: unknown): input is string => typeof input === 'string' && /^[a-f0-9]{64}$/.test(input)
+
+export const isSiId = (input: unknown): input is string =>
+  typeof input === 'string' && /^[1-9][0-9]{0,18}$/.test(input) && BigInt(input) <= 9223372036854775807n

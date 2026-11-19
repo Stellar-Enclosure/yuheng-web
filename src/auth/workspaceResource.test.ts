@@ -21,5 +21,7 @@ describe('workspace resource ownership', () => {
     expect(workspaceResource('/login')).toBe('yuheng')
     expect(workspaceBootstrapPath('yuheng')).toBe('/api/v1/auth/bootstrap')
     expect(() => workspaceResource('/login', '?workspace=arbitrary-client')).toThrow()
+    expect(() => workspaceResource('/login', '?workspace=mcp-runtime')).toThrow()
+    expect(workspaceResource('/mcp/servers/123')).toBe('yuheng')
   })
 })

@@ -71,7 +71,7 @@ export const TracesPage = () => {
         >
           <Form.Item name="traceId" label="Trace ID"><Input allowClear /></Form.Item>
           <Form.Item name="protocol" label="Protocol">
-            <Select allowClear style={{ width: 130 }} options={['HTTP', 'RPC'].map((value) => ({ value }))} />
+            <Select allowClear style={{ width: 130 }} options={['HTTP', 'RPC', 'MCP'].map((value) => ({ value }))} />
           </Form.Item>
           <Form.Item name="statusCategory" label="状态">
             <Select allowClear style={{ width: 150 }} options={['SUCCESS', 'CLIENT_ERROR', 'SERVER_ERROR', 'TIMEOUT'].map((value) => ({ value }))} />
@@ -93,8 +93,9 @@ export const TracesPage = () => {
             )}
             <Table<TraceSummary>
               className="section-row"
-              rowKey="traceId"
+              rowKey={record => record.eventId ?? record.traceId}
               dataSource={query.data?.items ?? []}
+              locale={{emptyText: '当前查询范围没有调用摘要'}}
               pagination={{ current: query.data?.page, pageSize: query.data?.size, total: query.data?.total }}
               onChange={(pagination) => {
                 const next = new URLSearchParams(searchParams)
@@ -109,15 +110,15 @@ export const TracesPage = () => {
                 { title: 'Protocol', dataIndex: 'protocol' },
                 { title: 'Operation', dataIndex: 'operationKey' },
                 { title: '状态', dataIndex: 'statusCategory', render: (value) => <StatusTag status={value} /> },
-                { title: 'Engine', dataIndex: 'engineInstanceId' },
-                { title: 'Provider', dataIndex: 'providerService' },
+                { title: '记录的中间组件', dataIndex: 'engineInstanceId', render: value => value || '未记录中间组件' },
+                { title: '目标服务', dataIndex: 'providerService', render: value => value || '未知' },
               ]}
             />
           </>
         )
       )}
       <Typography.Paragraph type="secondary">
-        页面只查询后端提供的受控 Trace 汇总，不直接消费 Kafka，也不展示 Body、Credential、Cookie 或原始 Header。
+        可用同一个 Trace ID 关联 Cilium、目标服务与 MCP 适配器的观测。列表显示管理接口已记录的调用摘要。
       </Typography.Paragraph>
     </section>
   )

@@ -1,55 +1,53 @@
-import type { GatewayRouteTransportPolicy } from '../../api/types'
+import { ciliumMethods, type RouteFormValues } from './routeTransport'
 
-export const validatePublicRoute = (
-  accessZone: string | string[] | undefined,
-  operationExternalAccessible: boolean,
-): string | undefined => {
-  const zones = Array.isArray(accessZone) ? accessZone : [accessZone]
-  return zones.includes('PUBLIC') && !operationExternalAccessible
-    ? 'PUBLIC Route 不能引用 externalAccessible=false 的内部接口'
-    : undefined
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i
+
+function validHostname(host: string): boolean {
+  if (host.length > 253 || /[\s:/\\?#@%]/.test(host) || host.endsWith('.')) return false
+  const name = host.startsWith('*.') ? host.slice(2) : host
+  if (!name || name.includes('*')) return false
+  try {
+    const ascii = [...name].some(character => character.charCodeAt(0) > 127) ? new URL('https://' + name).hostname : name
+    return ascii.length <= 253 && ascii.split('.').every(label => hostLabel.test(label))
+  } catch {
+    return false
+  }
 }
 
-export type TransportFormState = {
-  transportEditable: boolean
-  bodyModesVisible: boolean
-  transparentResponseNotice?: string
-  retryNotice?: string
+function validPath(path: string): boolean {
+  if (path.length > 1024 || !path.startsWith('/') || path.includes('//') || /[\s\\{}*?#<>"^`|[\]]/.test(path)
+    || /%(?![0-9a-f]{2})/i.test(path)) return false
+  const unsafeOctet = [...path.matchAll(/%([0-9a-f]{2})/gi)].some(([, hex]) => {
+    const octet = Number.parseInt(hex, 16)
+    return octet < 32 || octet === 127 || octet === 92
+  })
+  return !unsafeOctet && ![...path].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)
+    && !path.replace(/%2e/gi, '.').split('/').some(segment => segment === '.' || segment === '..')
 }
 
-export const transportFormState = (
-  operationProtocol: string | undefined,
-  policy: GatewayRouteTransportPolicy | undefined,
-): TransportFormState => ({
-  transportEditable: operationProtocol === 'HTTP',
-  bodyModesVisible:
-    operationProtocol === 'HTTP' && policy?.transportProtocol !== 'WEBSOCKET',
-  transparentResponseNotice:
-    policy?.responseMode === 'SSE' || policy?.responseMode === 'BINARY_STREAM'
-      ? '透明响应，禁止聚合、缓存或内容转换。'
-      : undefined,
-  retryNotice: policy?.retryEnabled === true
-    ? '允许重试仍受 Operation 幂等、请求体可重放和响应提交点限制。'
-    : undefined,
-})
-
-export const policyWarnings = (
-  policyType: string,
-  content: Record<string, unknown>,
-): string[] => {
-  const warnings: string[] = []
-  if (policyType === 'RETRY' && content.idempotent === false) {
-    warnings.push('非幂等 Operation 开启自动重试可能产生重复副作用')
+export function validatePublicationMatch(values: RouteFormValues) {
+  const issues: {path: 'host' | 'httpMethod' | 'pathPattern' | 'pathMatchType' | 'operationId'; code: string; message: string}[] = []
+  const host = values.host?.trim()
+  const path = values.pathPattern?.trim()
+  const method = values.httpMethod?.trim().toUpperCase()
+  const match = values.pathMatchType ?? 'EXACT'
+  if (!host || !validHostname(host)) issues.push({path: 'host', code: 'ROUTE_HOST_INVALID', message: '请填写有效的 Host。通配域名须经平台审批。'})
+  if (!method || !ciliumMethods.some(candidate => candidate === method)) {
+    issues.push({path: 'httpMethod', code: 'ROUTE_METHOD_INVALID', message: '请选择有效的 HTTP Method。'})
   }
-  if (policyType === 'RATE_LIMIT' && content.distributed === true && content.failureMode === 'OPEN') {
-    warnings.push('分布式限流 Fail Open 会在 Redis 故障时放行请求')
+  if (!path || !validPath(path)) {
+    issues.push({path: 'pathPattern', code: 'ROUTE_PATH_INVALID', message: '请填写以 / 开头的明确路径，路径模板和通配符需要重新登记。'})
   }
-  if (
-    typeof content.retryBudgetMs === 'number'
-    && typeof content.deadlineMs === 'number'
-    && content.retryBudgetMs > content.deadlineMs
-  ) {
-    warnings.push('Retry 总预算不能超过 Deadline')
+  if (match !== 'EXACT' && match !== 'PATH_PREFIX') {
+    issues.push({path: 'pathMatchType', code: 'ROUTE_MATCH_UNSUPPORTED', message: '请选择精确匹配或已审批的路径前缀。'})
+  } else if (match === 'PATH_PREFIX' && path === '/') {
+    issues.push({path: 'pathPattern', code: 'ROUTE_PREFIX_UNBOUNDED', message: '前缀须指向获批的子树。'})
   }
-  return warnings
+  if (values.operationProtocol !== 'HTTP') {
+    issues.push({path: 'operationId', code: 'ROUTE_PROTOCOL_UNSUPPORTED', message: '请登记 HTTP Operation。外部 RPC 需使用独立 HTTP/JSON 适配。'})
+  }
+  return issues
 }
+
+export const validatePublicRoute = (operationExternalAccessible: boolean): string | undefined =>
+  operationExternalAccessible ? undefined : 'PUBLIC Route 不能引用 externalAccessible=false 的内部接口'

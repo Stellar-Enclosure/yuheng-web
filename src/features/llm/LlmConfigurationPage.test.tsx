@@ -220,6 +220,8 @@ describe('LlmConfigurationPage dictionaries (TEST-004)', () => {
     renderPage()
 
     await screen.findByText('模型网关配置')
+    expect(screen.getByRole('columnheader', {name: '配置状态'})).toBeInTheDocument()
+    expect(screen.getByText('模型执行状态未知')).toBeVisible()
     expect(screen.getByText('local-main')).toBeInTheDocument()
     expect(screen.getByText('无认证')).toBeInTheDocument()
     // 只显示部署引用名。

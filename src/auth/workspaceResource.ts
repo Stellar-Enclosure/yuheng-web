@@ -1,4 +1,4 @@
-export type WorkspaceResource = 'yuheng' | 'yaoguang'
+export type WorkspaceResource = 'yuheng' | 'yaoguang' | 'mcp-runtime' | 'tianshu'
 
 export const workspaceResource = (pathname: string, search = ''): WorkspaceResource => {
   if (pathname === '/login') {

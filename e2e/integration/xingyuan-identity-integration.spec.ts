@@ -3,10 +3,10 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifyS
 import { createServer } from 'node:https'
 import { closeSync, existsSync, fsyncSync, linkSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bffRefreshWaitMilliseconds, canonicalSessionProof, type CanonicalSessionProof, loadIntegrationInputs, privateDirectory, readPrivateFile, readIntegrationJson, taskControl, type IntegrationInputs, type IntegrationClientFact, type IntegrationPublicClientFact } from '../../playwright.integration.config'
+import { bffRefreshWaitMilliseconds, canonicalSessionProof, type CanonicalSessionProof, loadCiliumBrowserInputs, loadIntegrationInputs, privateDirectory, readPrivateFile, readIntegrationJson, taskControl, type IntegrationInputs, type IntegrationClientFact, type IntegrationPublicClientFact } from '../../playwright.integration.config'
 
 const test = base.extend({
-  context: async ({ playwright }, use) => {
+  context: async ({ playwright }, provide) => {
     const inputs = loadIntegrationInputs()
     const profile = join(inputs.root, 'browser-profiles', randomUUID())
     privateDirectory(profile, inputs.root)
@@ -17,7 +17,7 @@ const test = base.extend({
       args: [`--ignore-certificate-errors-spki-list=${inputs.certificatePin}`],
     })
     try {
-      await use(context)
+      await provide(context)
     } finally {
       await context.close()
       rmSync(profile, { recursive: true })
@@ -25,8 +25,8 @@ const test = base.extend({
   },
 })
 
-test.afterEach(async ({}, info) => {
-  if (!info.title.startsWith('LIVE-')) return
+test.afterEach(async ({context}, info) => {
+  if (!context || !info.title.startsWith('LIVE-')) return
   const inputs = loadIntegrationInputs()
   marker(inputs, 'BROWSER_EXECUTION', info.status === 'passed' && info.expectedStatus === 'passed' ? 'PASSED' : 'FAILED', {
     titleReference: createHash('sha256').update(info.title).digest('hex'),
@@ -317,11 +317,8 @@ async function revocationFaultAndRecovery(page: Page, inputs: IntegrationInputs)
     ...await actualUsageWindow(page, inputs, 'default') })
   await ownerReceipt(inputs, 'TENANT_A_FAULT_HOLD', 'READY')
   const controlProofs: { path: string; sha256: string }[] = [{ path: before.path, sha256: before.sha256 }]
-  let restore = false
-  let faultCompleted = false
   try {
     // Set the cleanup obligation before ON: an unknown reload outcome still requires an explicit owned OFF.
-    restore = true
     const enabled = taskControl(inputs, 'REVOCATION_ON'); controlProofs.push({ path: enabled.path, sha256: enabled.sha256 })
     const failure = await page.evaluate(async () => {
       const csrf = await (await fetch('/bff/csrf', { credentials: 'include', cache: 'no-store' })).json() as { headerName: string; token: string }
@@ -359,13 +356,9 @@ async function revocationFaultAndRecovery(page: Page, inputs: IntegrationInputs)
     expect((await page.context().cookies()).some(cookie => cookie.name === '__Host-egon_bff')).toBe(false)
     marker(inputs, 'AS_REVOCATION_PENDING', 'PASSED', { responseStatus: 503, remoteState: 'PENDING', localLoggedOut: true,
       durableIntentCount: 5, lateCallbackObserved: true, lateCallbackSessionStatus: 401, proofs: controlProofs })
-    faultCompleted = true
   } finally {
-    if (restore) {
-      const disabled = taskControl(inputs, 'REVOCATION_OFF'); controlProofs.push({ path: disabled.path, sha256: disabled.sha256 })
-    }
+    const disabled = taskControl(inputs, 'REVOCATION_OFF'); controlProofs.push({ path: disabled.path, sha256: disabled.sha256 })
   }
-  if (!faultCompleted) throw new Error('XINGYUAN_VERIFICATION_FAILED')
   let recovered: ReturnType<typeof taskControl> | undefined
   await expect.poll(() => {
     recovered = taskControl(inputs, 'LOGOUT_QUEUE')
@@ -688,9 +681,96 @@ test('CLI-006: isolated PUBLIC Code/S256 input with exact client/resource and a 
     const codes = ['XINGYUAN_TARGET_UNSAFE', 'XINGYUAN_INPUT_UNAVAILABLE', 'XINGYUAN_INPUT_INVALID',
       'XINGYUAN_DEPENDENCY_UNAVAILABLE', 'XINGYUAN_STATE_CONFLICT']
     const code = error instanceof Error && codes.includes(error.message) ? error.message : 'XINGYUAN_VERIFICATION_FAILED'
+    // eslint-disable-next-line preserve-caught-error -- Callback and HTTP errors can contain credentials.
     throw new Error(`${code}:${stage}`)
   } finally {
     if (timer) clearTimeout(timer)
     if (server?.listening) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(new Error('XINGYUAN_PARTIAL')) : resolve()))
+  }
+})
+
+base('CILIUM-BROWSER: deployed Yuheng PUBLIC Code/S256 and direct Resource access', async ({page}) => {
+  let stage = 'INPUTS'
+  try {
+    const input = loadCiliumBrowserInputs()
+    const webOrigin = new URL(input.webUrl).origin
+    const issuerOrigin = new URL(input.issuer).origin
+    const apiOrigin = new URL(input.apiBaseUrl).origin
+    const readUrl = input.apiBaseUrl + '/api/v1/yuheng/admin/yuheng-groups'
+    const observed = {authorization: false, directRead: false, forbidden: false}
+    const approvedOrigins = new Set([webOrigin, issuerOrigin, apiOrigin])
+    await page.context().route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const legacy = /(?:^|\/)(?:bff|apps\/edge-[^/]+)(?:\/|$)/.test(url.pathname)
+      if (legacy || !approvedOrigins.has(url.origin) || (url.href.startsWith(input.apiBaseUrl + '/api/') && !['GET', 'OPTIONS'].includes(request.method()))) {
+        observed.forbidden = true
+        await route.abort()
+        return
+      }
+      if (url.origin + url.pathname === input.issuer + '/oauth2/authorize') {
+        const parameters = url.searchParams
+        observed.authorization = parameters.get('client_id') === input.clientId
+          && parameters.get('resource') === input.resource && parameters.get('redirect_uri') === input.callbackUrl
+          && parameters.get('response_type') === 'code' && parameters.get('code_challenge_method') === 'S256'
+          && /^[A-Za-z0-9_-]{43}$/.test(parameters.get('code_challenge') ?? '')
+          && Boolean(parameters.get('state')) && Boolean(parameters.get('nonce'))
+        if (!observed.authorization) {
+          observed.forbidden = true
+          await route.abort()
+          return
+        }
+      }
+      await route.continue()
+    })
+    page.on('response', async response => {
+      if (response.url() !== readUrl || response.status() !== 200 || response.request().method() !== 'GET') return
+      const headers = await response.request().allHeaders()
+      observed.directRead = /^Bearer \S+$/.test(headers.authorization ?? '') && !headers.cookie && !headers['x-csrf-token']
+    })
+    stage = 'LOGIN'
+    await page.goto(input.webUrl)
+    await page.getByRole('button', {name: '使用统一身份登录'}).click()
+    const loginUrl = input.issuer + '/login'
+    const consentUrl = input.issuer + '/consent'
+    let passwordEntered = false
+    let consented = false
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await page.waitForURL(url => [loginUrl, consentUrl, input.webUrl].includes(url.origin + url.pathname))
+      const current = new URL(page.url())
+      const address = current.origin + current.pathname
+      if (address === input.webUrl) break
+      if (address === loginUrl && !passwordEntered) {
+        passwordEntered = true
+        await page.getByLabel('Username', {exact: true}).fill(input.username)
+        const password = readPrivateFile(input.passwordFile, input.root, 4096)
+        try {
+          await page.getByLabel('Password', {exact: true}).fill(password.toString('utf8').replace(/\r?\n$/, ''))
+          await page.getByRole('button', {name: 'Sign in', exact: true}).click()
+        } finally { password.fill(0) }
+        await page.waitForURL(url => url.origin + url.pathname !== loginUrl)
+      } else if (address === consentUrl && !consented) {
+        consented = true
+        const checkboxes = await page.locator('input[type="checkbox"][name="scope"]').all()
+        if (!checkboxes.length) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+        for (const checkbox of checkboxes) {
+          if (!input.scopes.includes(await checkbox.getAttribute('value') ?? '')) throw new Error('XINGYUAN_TARGET_UNSAFE')
+          await checkbox.check()
+        }
+        await page.getByRole('button', {name: 'Allow selected permissions', exact: true}).click()
+        await page.waitForURL(url => url.origin + url.pathname !== consentUrl)
+      } else throw new Error('XINGYUAN_VERIFICATION_FAILED')
+    }
+    stage = 'RESOURCE'
+    await expect(page.getByRole('heading', {name: '接入总览'})).toBeVisible()
+    await expect.poll(() => observed.directRead).toBe(true)
+    expect(observed.authorization).toBe(true)
+    stage = 'LOCAL_LOGOUT'
+    await page.getByRole('button', {name: 'User Menu'}).click()
+    await page.getByText('退出玉衡', {exact: true}).click()
+    await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible()
+    expect(observed.forbidden).toBe(false)
+  } catch {
+    throw new Error(`XINGYUAN_CILIUM_BROWSER_FAILED:${stage}`)
   }
 })

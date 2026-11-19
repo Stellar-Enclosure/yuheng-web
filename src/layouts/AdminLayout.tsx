@@ -10,8 +10,7 @@ import {
     KeyOutlined,
     LogoutOutlined,
     RobotOutlined,
-    ShareAltOutlined,
-    ThunderboltOutlined,
+      ThunderboltOutlined,
 } from '@ant-design/icons'
 import {Badge, Space} from 'antd'
 import {useQueryClient} from '@tanstack/react-query'
@@ -52,7 +51,6 @@ const navigation: readonly GatewayNavItem[] = [
       {key: '/applications', path: '/applications', icon: <KeyOutlined />, label: 'Application / Credential', capability: 'yuheng.menu.applications'},
       {key: '/openapi-sync', path: '/openapi-sync', icon: <ApiOutlined />, label: 'OpenAPI 同步', capability: 'yuheng.menu.openapi.sync'},
       {key: '/interface-catalog', path: '/interface-catalog', activePathPrefixes: ['/operations'], icon: <AppstoreOutlined />, label: '接口目录', capability: 'yuheng.menu.interface.catalog'},
-      {key: '/providers', path: '/providers', icon: <ApiOutlined />, label: 'Provider', capability: 'yuheng.menu.providers'},
     ],
   },
   {
@@ -62,7 +60,6 @@ const navigation: readonly GatewayNavItem[] = [
     capability: 'yuheng.menu.group2',
     children: [
       {key: '/mcp/servers', path: '/mcp/servers', icon: <RobotOutlined />, label: 'MCP Control Plane', capability: 'yuheng.menu.mcp.servers'},
-      {key: '/mcp/remote-providers', path: '/mcp/remote-providers', icon: <ShareAltOutlined />, label: 'Remote MCP', capability: 'yuheng.menu.mcp.remote.providers'},
     ],
   },
   {
@@ -109,7 +106,7 @@ export const AdminLayout = () => {
           menu: [
             {
               key: 'logout',
-              label: '退出登录',
+              label: '退出玉衡',
               icon: <LogoutOutlined />,
               onClick: () => {
                 void auth.logout()
@@ -117,6 +114,7 @@ export const AdminLayout = () => {
                 navigate('/login', { replace: true })
               },
             },
+            {key: 'logout-sso', label: '退出统一身份', onClick: () => {void auth.logout(true)}},
           ],
         }
       : undefined,

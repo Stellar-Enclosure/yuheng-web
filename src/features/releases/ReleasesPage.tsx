@@ -10,6 +10,7 @@ import type { GatewayRelease } from '../../api/types'
 import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
+import { releaseOutcome } from './releaseState'
 
 export const ReleasesPage = () => {
   const { groupId = '' } = useParams()
@@ -46,7 +47,7 @@ export const ReleasesPage = () => {
       setOpen(false)
       setReason('')
       await queryClient.invalidateQueries({ queryKey: ['releases', groupId] })
-      void message.success('Release 已创建，正在等待逐节点 ACK')
+      void message.success('Release 已受理，等待当前集群观测')
     },
   })
   if (draft.isLoading || releases.isLoading) return <LoadingBlock />
@@ -67,7 +68,14 @@ export const ReleasesPage = () => {
         columns={[
           { title: 'Release ID', render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>{row.id}</Link> },
           { title: 'Draft Revision', dataIndex: 'draftRevision' },
-          { title: '状态', render: (_, row) => <StatusTag status={row.status} partialApplied={row.partialApplied} /> },
+          { title: '发布状态', render: (_, row) => {
+            const outcome = releaseOutcome(row)
+            return outcome === 'HISTORICAL' ? '历史发布'
+              : <StatusTag status={row.status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : row.status} partialApplied={row.partialApplied} />
+          } },
+          { title: 'URL 观测', render: (_, row) => (row.exposureOutcomes?.length ?? 0) > 0
+            ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
+            : '—' },
           { title: 'Change ID', dataIndex: 'changeId' },
           { title: '变更原因', dataIndex: 'changeReason' },
           { title: '创建时间', dataIndex: 'createdAt' },

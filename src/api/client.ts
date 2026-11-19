@@ -1,7 +1,9 @@
+import {ApiError} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import type {AdminErrorBody} from './types'
 import {createLogicalTrace, type LogicalTrace, traceHeaders} from './trace'
 
 import {createWorkspaceTransport} from '../auth/authTransport'
+import type {WorkspaceResource} from '../auth/workspaceResource'
 const CONTRACT_VERSION = 'v1'
 
 const traceIdFromTraceparent = (value: string | null): string | undefined => {
@@ -25,6 +27,7 @@ export class GatewayApiError extends Error {
     readonly traceId?: string,
     readonly currentRevision?: number,
     readonly fields: AdminErrorBody['errors'] = [],
+    readonly retryAfterSeconds?: number,
   ) {
     super(message)
     this.name = 'GatewayApiError'
@@ -50,10 +53,17 @@ export class GatewayApiError extends Error {
   }
 }
 
+export const retryAfterSeconds = (value: string | null): number | undefined => {
+  if (!value) return undefined
+  const seconds = /^[0-9]+$/.test(value) ? Number(value) : Math.ceil((Date.parse(value) - Date.now()) / 1000)
+  return Number.isSafeInteger(seconds) ? Math.max(0, seconds) : undefined
+}
+
 const decodeError = async (response: Response): Promise<GatewayApiError> => {
   let body: AdminErrorBody
   try {
-    body = (await response.json()) as AdminErrorBody
+    const value: unknown = await response.json()
+    body = typeof value === 'object' && value !== null && !Array.isArray(value) ? value as AdminErrorBody : {}
   } catch {
     body = {}
   }
@@ -64,15 +74,24 @@ const decodeError = async (response: Response): Promise<GatewayApiError> => {
     body.traceId ?? traceIdFromTraceparent(response.headers.get('traceparent')),
     body.currentRevision,
     body.errors,
+    retryAfterSeconds(response.headers.get('Retry-After')),
   )
 }
 
-export const apiRequest = async <T>(
+export interface ApiResponse<T> {
+  readonly status: number
+  readonly headers: Headers
+  readonly data: T
+}
+
+export const apiRequestWithResponse = async <T>(
   path: string,
   request: ApiRequest = {},
-): Promise<T> => {
+  resource: WorkspaceResource = 'yuheng',
+): Promise<ApiResponse<T>> => {
   const trace = request.trace ?? createLogicalTrace()
   const headers = new Headers(request.headers)
+  headers.delete('X-Admin-Actor-Id')
   headers.set('Accept', 'application/json')
   headers.set('X-Yuheng-Contract-Version', CONTRACT_VERSION)
   Object.entries(traceHeaders(trace)).forEach(([name, value]) => headers.set(name, value))
@@ -87,9 +106,9 @@ export const apiRequest = async <T>(
     body = JSON.stringify(request.body)
   }
   let response: Response | undefined
-  const transport = createWorkspaceTransport('yuheng', async (...args) => {
+  const transport = createWorkspaceTransport(resource, async (...args) => {
     const value = await globalThis.fetch(...args)
-    response = value.clone()
+    response = value.ok ? value : value.clone()
     return value
   })
   try {
@@ -98,11 +117,8 @@ export const apiRequest = async <T>(
     if (!response.ok) {
       throw await decodeError(response)
     }
-    if (response.status === 204) {
-      return undefined as T
-    }
     const responseContract = response.headers.get('X-Yuheng-Contract-Version')
-    if (responseContract && responseContract !== CONTRACT_VERSION && request.method !== 'GET') {
+    if (responseContract && responseContract !== CONTRACT_VERSION && (request.method ?? 'GET').toUpperCase() !== 'GET') {
       throw new GatewayApiError(
         409,
         'YUHENG_ADMIN_CONTRACT_MISMATCH',
@@ -110,11 +126,12 @@ export const apiRequest = async <T>(
         trace?.traceId,
       )
     }
-    return value
+    return {status: response.status, headers: response.headers, data: value}
   } catch (error) {
-    if (response && !response.ok) throw await decodeError(response)
-    if (error instanceof GatewayApiError || error instanceof DOMException) {
-      throw error
+    if (error instanceof GatewayApiError || error instanceof DOMException) throw error
+    if (error instanceof ApiError) {
+      if (response && !response.ok) throw await decodeError(response)
+      throw new GatewayApiError(error.status, error.code, error.message, error.requestId ?? trace?.traceId)
     }
     throw new GatewayApiError(
       0,
@@ -124,3 +141,7 @@ export const apiRequest = async <T>(
     )
   }
 }
+
+
+export const apiRequest = async <T>(path: string, request: ApiRequest = {}): Promise<T> =>
+  (await apiRequestWithResponse<T>(path, request)).data

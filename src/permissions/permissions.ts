@@ -5,6 +5,8 @@ export const permissions = definePermissionReferences([
   "yuheng:catalog:write",
   "yuheng:credentials:write",
   "yuheng:drafts:write",
+  "yuheng:exposures:reopen",
+  "yuheng:exposures:write",
   "yuheng:groups:write",
   "yuheng:llm:read",
   "yuheng:llm:write",

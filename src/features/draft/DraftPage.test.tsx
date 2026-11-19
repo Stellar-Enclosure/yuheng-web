@@ -8,7 +8,6 @@ import { gatewayApi } from '../../api/gatewayApi'
 import type {
   DraftMutationResult,
   GatewayDraft,
-  GatewayRouteTransportPolicy,
   OperationDetail,
 } from '../../api/types'
 import { DraftPage } from './DraftPage'
@@ -66,27 +65,10 @@ vi.mock('../../app/capabilities', () => ({
   useCapability: vi.fn(() => true),
 }))
 
-const originalTransportPolicy: GatewayRouteTransportPolicy = {
-  profile: 'OPENAI_HTTP',
-  transportProtocol: 'HTTP',
-  requestBodyMode: 'STREAMING',
-  responseMode: 'AUTO_STREAM',
-  maxRequestBodyBytes: 536_870_912,
-  connectTimeoutMs: 10_000,
-  responseHeaderTimeoutMs: 120_000,
-  streamIdleTimeoutMs: 90_000,
-  totalTimeoutMs: 1_800_000,
-  websocketIdleTimeoutMs: 300_000,
-  websocketMaxFrameBytes: 16_777_216,
-  bodyLogEnabled: false,
-  retryEnabled: false,
-  futureOption: false,
-}
-
 const draft: GatewayDraft = {
   gatewayGroupId: 'group-1',
   revision: 7,
-  status: 'EDITING',
+  status: 'EDITABLE',
   routes: [
     {
       routeId: 'route-a',
@@ -95,10 +77,9 @@ const draft: GatewayDraft = {
       routeContent: {
         host: 'a.example.com',
         httpMethod: 'POST',
-        pathPattern: '/v1/a/**',
+        pathPattern: '/v1/a',
         accessZones: ['PUBLIC'],
         priority: 0,
-        transportPolicy: originalTransportPolicy,
       },
     },
     {
@@ -108,9 +89,9 @@ const draft: GatewayDraft = {
       routeContent: {
         host: 'b.example.com',
         httpMethod: 'GET',
-        pathPattern: '/v1/b/**',
-        accessZones: ['INTERNAL'],
-        priority: 1,
+        pathPattern: '/v1/b',
+        accessZones: ['PUBLIC'],
+        priority: 0,
       },
     },
   ],
@@ -162,7 +143,7 @@ const deferred = <T,>() => {
   return { promise, reject, resolve }
 }
 
-const renderDraftPage = () => {
+const renderDraftPage = (path = '/yuheng-groups/group-1/draft/routes') => {
   const queryClient = new QueryClient({
     defaultOptions: {
       mutations: { retry: false },
@@ -171,9 +152,9 @@ const renderDraftPage = () => {
   })
   render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/yuheng-groups/group-1/draft/routes']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/yuheng-groups/:groupId/draft/routes" element={<DraftPage />} />
+          <Route path="/yuheng-groups/:groupId/draft/:tab" element={<DraftPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -217,7 +198,19 @@ afterEach(() => {
 })
 
 describe('DraftPage route editor state integrity', () => {
-  it('waits for Operation protocol before saving every existing transport field', async () => {
+  it('explains the fixed Cilium profile and current server-side closure without exposing proxy knobs', async () => {
+    vi.mocked(gatewayApi.operation).mockResolvedValue(operationDetail('operation-a'))
+    vi.mocked(gatewayApi.draftDiff).mockResolvedValue({revision: 7, exposureIssues: [{path: 'routes.route-a', code: 'CLOSED_OVERRIDE',
+      message: 'Current closure remains effective until an explicit reopen'}]})
+    renderDraftPage()
+    await openRoute(0)
+    expect(await screen.findByText('HTTPRoute · 网关终止 HTTPS · 明文 HTTP/1.1 回源')).toBeVisible()
+    expect(screen.getByText('当前 URL 保持关闭')).toBeVisible()
+    expect(screen.queryByLabelText('Route Profile')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('重试 Override')).not.toBeInTheDocument()
+  })
+
+  it('waits for Operation protocol before saving the fixed Cilium draft contract', async () => {
     const operationLookup = deferred<OperationDetail>()
     vi.mocked(gatewayApi.operation)
       .mockReturnValueOnce(operationLookup.promise)
@@ -237,11 +230,11 @@ describe('DraftPage route editor state integrity', () => {
     fireEvent.click(confirm)
 
     await waitFor(() => expect(gatewayApi.saveRoute).toHaveBeenCalledTimes(1))
-    expect(vi.mocked(gatewayApi.saveRoute).mock.calls[0][2].content.transportPolicy)
-      .toEqual(originalTransportPolicy)
+    expect(vi.mocked(gatewayApi.saveRoute).mock.calls[0][2].content)
+      .toEqual({...draft.routes[0].routeContent, pathMatchType: 'EXACT'})
   })
 
-  it('hides HTTP transport controls for an RPC Operation', async () => {
+  it('blocks native RPC from the northbound HTTPRoute form', async () => {
     vi.mocked(gatewayApi.operation).mockResolvedValue(
       operationDetail('operation-a', 'RPC'),
     )
@@ -250,10 +243,46 @@ describe('DraftPage route editor state integrity', () => {
     await openRoute(0)
     await screen.findByText('Operation Protocol：RPC / gRPC')
 
+    expect(screen.getByRole('button', {name: 'OK'})).toBeDisabled()
+    expect(gatewayApi.saveRoute).not.toHaveBeenCalled()
     expect(screen.queryByText('Transport Policy')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Transport Protocol')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Request Body Mode')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Response Mode')).not.toBeInTheDocument()
+  })
+
+  it('only replaces historic proxy configuration after explicit confirmation', async () => {
+    vi.mocked(gatewayApi.draft).mockResolvedValue({...draft, routes: [{...draft.routes[0], routeContent: {
+      ...draft.routes[0].routeContent, transportPolicy: {profile: 'OPENAI_HTTP', retryEnabled: true},
+      yuhengRouteSource: 'YAML',
+    }}]})
+    vi.mocked(gatewayApi.operation).mockImplementation(id => Promise.resolve(operationDetail(id)))
+    renderDraftPage()
+    await openRoute(0)
+    await screen.findByText('Operation Protocol：HTTP')
+    expect(screen.getByText(/旧传输策略/)).toBeVisible()
+    const confirm = screen.getByRole('button', {name: 'OK'})
+    expect(confirm).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', {name: '确认按当前字段重新登记为 Cilium 公网接入草稿'}))
+    await waitFor(() => expect(confirm).toBeEnabled())
+    fireEvent.click(confirm)
+    await waitFor(() => expect(gatewayApi.saveRoute).toHaveBeenCalledOnce())
+    expect(vi.mocked(gatewayApi.saveRoute).mock.calls[0][2].content).toEqual({
+      ...draft.routes[0].routeContent, pathMatchType: 'EXACT', yuhengRouteSource: 'YAML',
+    })
+  })
+
+  it('renders separate definition and SI digests for mappings of the same operation', async () => {
+    const policy = (id: string, digest: string, versionId: string) => ({policyId: id, policyType: 'MCP_API_MAPPING',
+      policyScope: 'OPERATION', enabled: true, policyContent: {sourceOperation: {operationId: '31', operationKey: 'orders.get', definitionDigest: digest},
+        siServer: {resourceId: '21', resourceKey: 'orders', versionId, versionNo: '2', digestSha256: 'f'.repeat(64),
+          bizCode: 'retail', namespaceCode: 'ops', envCode: 'test'}, additionalPermissions: [], disabled: false}})
+    vi.mocked(gatewayApi.draft).mockResolvedValue({...draft, policies: [policy('first', 'a'.repeat(64), '41'), policy('second', 'b'.repeat(64), '42')]})
+    renderDraftPage('/yuheng-groups/group-1/draft/policies')
+    expect(await screen.findByText('a'.repeat(64))).toBeVisible()
+    expect(screen.getByText('b'.repeat(64))).toBeVisible()
+    expect(screen.getByRole('link', {name: 'orders · v2 · 42'})).toHaveAttribute('href', '/mcp/servers/group-1/21')
+    expect(screen.queryByRole('button', {name: /编\s*辑/})).not.toBeInTheDocument()
   })
 
   it('keeps Route B open when Route A save completes after switching editors', async () => {

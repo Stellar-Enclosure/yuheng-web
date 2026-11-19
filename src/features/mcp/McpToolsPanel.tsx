@@ -23,7 +23,6 @@ import { useCapability } from '../../app/capabilities'
 import { QueryFailure } from '../../components/QueryState'
 
 type OverrideForm = {
-  serverId: string
   additionalPermissions: string[]
   minimumRiskLevel: McpToolRiskLevel
   disabled: boolean
@@ -43,13 +42,14 @@ const permissionTags = (permissions: string[]) => permissions.length > 0
   ? <Space wrap size={[0, 4]}>{permissions.map((permission) => <Tag key={permission}>{permission}</Tag>)}</Space>
   : <Typography.Text type="secondary">无</Typography.Text>
 
-export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
+export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision, writable = true }: {
   serverId: string
   gatewayGroupId: string
   draftRevision: number
+  writable?: boolean
 }) => {
   const canWriteFieldsWritable = useWritableFields('McpManagedToolOverrideRequestDTO', 'McpToolMutationRequestDTO')
-  const canWrite = useCapability('yuheng.button.McpToolsPanel.canWrite') && canWriteFieldsWritable
+  const canWrite = useCapability('yuheng.button.McpToolsPanel.canWrite') && canWriteFieldsWritable && writable
   const queryClient = useQueryClient()
   const [messageApi, messageContext] = message.useMessage()
   const [form] = Form.useForm<OverrideForm>()
@@ -59,22 +59,16 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
     queryKey: ['mcp-managed-tools', gatewayGroupId, serverId],
     queryFn: ({ signal }) => gatewayApi.mcpManagedTools(gatewayGroupId, serverId, signal),
   })
-  const servers = useQuery({
-    queryKey: ['mcp-servers', gatewayGroupId],
-    queryFn: ({ signal }) => gatewayApi.mcpServers(gatewayGroupId, signal),
-  })
-
   const invalidateTools = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['mcp-managed-tools', gatewayGroupId] }),
-      queryClient.invalidateQueries({ queryKey: ['mcp-tool-references', gatewayGroupId] }),
-      queryClient.invalidateQueries({ queryKey: ['yuheng-draft', gatewayGroupId] }),
-      queryClient.invalidateQueries({ queryKey: ['mcp-capability-preview', serverId] }),
+      queryClient.invalidateQueries({ queryKey: ['draft', gatewayGroupId] }),
+      queryClient.invalidateQueries({ queryKey: ['draft-diff', gatewayGroupId] }),
     ])
   }
   const save = useMutation({
     mutationFn: (values: OverrideForm) => {
-      if (!editing) throw new Error('Managed Tool 不存在')
+      if (!canWrite || !editing) throw new Error('当前草稿不可修改')
       const additionalPermissions = [...new Set(values.additionalPermissions ?? [])]
         .filter((permission) => !editing.codePermissions.includes(permission))
         .sort()
@@ -86,16 +80,14 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
       if (riskRank(values.minimumRiskLevel) < riskRank(currentMinimumRisk)) {
         throw new Error('Override 只能提高最低风险，不能降低当前最低风险')
       }
-      const serverOverride = values.serverId === editing.codeServerId ? undefined : values.serverId
-      const riskOverride = values.minimumRiskLevel === editing.codeRiskLevel
+      const riskOverride = !editing.minimumRiskLevel && values.minimumRiskLevel === editing.codeRiskLevel
         ? undefined
         : values.minimumRiskLevel
-      if (!serverOverride && additionalPermissions.length === 0 && !riskOverride && !values.disabled) {
+      if (additionalPermissions.length === 0 && !riskOverride && !values.disabled) {
         throw new Error('请至少设置一项严格 Override，或使用“恢复注解默认”')
       }
       return gatewayApi.updateMcpManagedToolOverride(editing.toolId, {
         gatewayGroupId,
-        serverId: serverOverride,
         additionalPermissions,
         minimumRiskLevel: riskOverride,
         enabled: values.disabled ? false : undefined,
@@ -128,7 +120,6 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
     save.reset()
     setEditing(tool)
     form.setFieldsValue({
-      serverId: tool.serverId,
       additionalPermissions: tool.additionalPermissions,
       minimumRiskLevel: tool.minimumRiskLevel ?? tool.codeRiskLevel,
       disabled: !tool.enabled,
@@ -154,6 +145,7 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
             render: (_, tool) => (
               <Space orientation="vertical" size={0}>
                 <Typography.Text strong>{tool.name}</Typography.Text>
+                <Typography.Text code>{tool.toolId}</Typography.Text>
                 <Typography.Text type="secondary">{tool.description || '无描述'}</Typography.Text>
               </Space>
             ),
@@ -227,9 +219,9 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
                 <Popconfirm
                   title="恢复注解默认？"
                   description="这会清除该 Tool 的全部 Admin Override。"
-                  onConfirm={() => reset.mutate(tool)}
+                  onConfirm={() => {if (canWrite) reset.mutate(tool)}}
                 >
-                  <Button disabled={!canWrite || tool.overrideRevision === 0}>恢复默认</Button>
+                  <Button disabled={!canWrite || tool.overrideRevision === 0 || !(tool.additionalPermissions.length || tool.minimumRiskLevel || !tool.enabled)}>恢复默认</Button>
                 </Popconfirm>
               </Space>
             ),
@@ -292,15 +284,6 @@ export const McpToolsPanel = ({ serverId, gatewayGroupId, draftRevision }: {
               </Descriptions.Item>
             </Descriptions>
             <Form disabled={!canWrite} form={form} layout="vertical" onFinish={(values) => {if (canWrite) { save.mutate(values) }}}>
-              <Form.Item name="serverId" label="MCP Server" rules={[{ required: true }]}>
-                <Select
-                  loading={servers.isLoading}
-                  options={(servers.data ?? []).map((server) => ({
-                    value: server.id,
-                    label: `${server.displayName} · ${server.serverCode}`,
-                  }))}
-                />
-              </Form.Item>
               <Form.Item name="additionalPermissions" label="追加权限">
                 <Select
                   mode="tags"

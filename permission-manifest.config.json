@@ -24,10 +24,7 @@
     }
   },
   "artifact": {
-    "repository": "yuheng-web",
-    "commit": "ce4ff9c64420466f3f4d5276f6e25b813e294044",
-    "buildId": "local-source",
-    "version": "0.0.1"
+    "repository": "yuheng-web"
   },
   "tsconfig": "tsconfig.app.json",
   "toolchainLock": "permission-toolchain.lock.json"
