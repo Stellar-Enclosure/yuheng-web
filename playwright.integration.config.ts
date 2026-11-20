@@ -4,6 +4,7 @@ import { createHash, randomUUID, X509Certificate } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {bindBrowserEvidence, type BrowserEvidenceBinding} from './e2e/integration/cilium-browser-evidence'
 
 const workspace = dirname(fileURLToPath(import.meta.url))
 const repository = resolve(workspace, '../../..')
@@ -313,18 +314,160 @@ export function loadIntegrationInputs(): IntegrationInputs {
     runtimeProbe, timeoutMs: (seconds as number) * 1000 }
 }
 
-export type CiliumBrowserInputs = {
+type CiliumMcpTasksFixture = {
   webUrl: string
   apiBaseUrl: string
+  clientId: string
+  resource: string
+  popupCallbackUrl: string
+  scopes: string[]
+}
+
+type CiliumBrowserCredentials = {
   issuer: string
   tenantId: string
+  username: string
+  passwordFile: string
+  root: string
+}
+
+type CiliumBrowserGrant = {
   clientId: string
   resource: string
   callbackUrl: string
   scopes: string[]
-  username: string
-  passwordFile: string
-  root: string
+}
+
+type CiliumPortalRealm = CiliumBrowserCredentials & CiliumBrowserGrant & {child: CiliumBrowserGrant}
+
+type CiliumPortalFixture = {
+  webUrl: string
+  initial: CiliumPortalRealm
+  next: CiliumPortalRealm
+}
+
+type CiliumTianjiFixture = CiliumBrowserGrant & {webUrl: string; apiBaseUrl: string; runId: string}
+
+export type CiliumBrowserInputs = CiliumBrowserCredentials & CiliumBrowserGrant & {
+  webUrl: string
+  apiBaseUrl: string
+  evidence?: BrowserEvidenceBinding
+  mcpTasks?: CiliumMcpTasksFixture
+  portal?: CiliumPortalFixture
+  tianji?: CiliumTianjiFixture
+}
+
+function ciliumEvidenceBinding(value: unknown): BrowserEvidenceBinding | undefined {
+  if (value === undefined) return undefined
+  const reference = process.env.XINGYUAN_INTEGRATION_MANIFEST
+  if (!reference) rejected('XINGYUAN_INPUT_UNAVAILABLE')
+  const manifestBytes = readPrivateFile(reference)
+  const manifest = readIntegrationJson(manifestBytes)
+  const runtimeRoot = text(manifest.runtimeRoot)
+  if (!isAbsolute(runtimeRoot) || resolve(runtimeRoot) !== runtimeRoot || !reference.startsWith(`${runtimeRoot}/`)) rejected()
+  const base = join(runtimeRoot, 'evidence')
+  const directory = process.env.XINGYUAN_VERIFICATION_EVIDENCE_DIRECTORY ?? base
+  if (directory !== base && (!directory.startsWith(`${base}/`)
+      || !/^\/verify-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\s\S])/.test(directory.slice(base.length)))) rejected()
+  const intent = readIntegrationJson(readPrivateFile(join(directory, 'intent.json'), directory))
+  privateDirectory(directory, runtimeRoot)
+  return bindBrowserEvidence(object(value), manifestBytes, manifest, intent, directory)
+}
+
+function ciliumHttps(value: unknown): URL {
+  const target = text(value)
+  let url: URL
+  try {url = new URL(target)} catch {rejected()}
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
+    || url.href !== target && url.href !== target + '/') rejected()
+  return url
+}
+
+function ciliumMcpTasks(value: unknown, web: URL, primaryClient: string, primaryResource: string): CiliumMcpTasksFixture | undefined {
+  if (value === undefined) return undefined
+  const input = object(value)
+  const fields = ['groupId', 'serverId', 'apiBaseUrl', 'clientId', 'resource', 'popupCallbackUrl', 'scopes']
+  if (Object.keys(input).length !== fields.length || fields.some(key => !(key in input))) rejected('XINGYUAN_INPUT_INVALID')
+  const groupId = text(input.groupId), serverId = text(input.serverId), clientId = text(input.clientId)
+  const id = /^[1-9][0-9]{0,18}(?![\s\S])/
+  if (!id.test(groupId) || !id.test(serverId) || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(clientId)
+      || clientId === primaryClient || !Array.isArray(input.scopes) || input.scopes.length > 32
+      || !input.scopes.includes('openid') || !input.scopes.includes('yuheng:mcp:runtime:read')
+      || input.scopes.includes('offline_access')) rejected('XINGYUAN_INPUT_INVALID')
+  const api = ciliumHttps(input.apiBaseUrl), resource = ciliumHttps(input.resource)
+  const callback = ciliumHttps(input.popupCallbackUrl)
+  const base = web.pathname.slice(0, -'dashboard'.length)
+  if (resource.href === ciliumHttps(primaryResource).href || callback.origin !== web.origin
+      || !callback.pathname.startsWith(base + 'auth/oidc/popup/')
+      || !/\/auth\/oidc\/popup\/[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(callback.pathname)) rejected()
+  return {webUrl: new URL(`${base}mcp/servers/${groupId}/${serverId}`, web.origin).href,
+    apiBaseUrl: api.href.replace(/\/$/, ''), clientId, resource: text(input.resource), popupCallbackUrl: callback.href,
+    scopes: input.scopes.map(text)}
+}
+
+function ciliumScopes(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.includes('openid') || value.includes('offline_access')
+      || value.length > 32 || new Set(value).size !== value.length) rejected('XINGYUAN_INPUT_INVALID')
+  return value.map(text)
+}
+
+function ciliumCredentials(input: Record<string, unknown>, root: string): CiliumBrowserCredentials {
+  const issuer = ciliumHttps(input.issuer)
+  const tenantId = text(input.tenantId)
+  const passwordFile = text(input.passwordFile)
+  if (!/^[1-9][0-9]{0,18}(?![\s\S])/.test(tenantId) || issuer.pathname !== `/tenants/${tenantId}`
+      || !passwordFile.startsWith(root + '/') || !isAbsolute(passwordFile) || resolve(passwordFile) !== passwordFile) rejected()
+  return {issuer: issuer.href, tenantId, username: text(input.username), passwordFile, root}
+}
+
+function ciliumGrant(input: Record<string, unknown>, web: URL, base: string, flow: 'callback' | 'popup'): CiliumBrowserGrant {
+  const callback = ciliumHttps(input.callbackUrl)
+  const callbackPrefix = base + 'auth/oidc/' + flow + '/'
+  const clientId = text(input.clientId)
+  if (callback.origin !== web.origin || !callback.pathname.startsWith(callbackPrefix)
+      || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(callback.pathname.slice(callbackPrefix.length))
+      || !/^[A-Za-z0-9._-]{1,128}(?![\s\S])/.test(clientId)) rejected()
+  ciliumHttps(input.resource)
+  return {callbackUrl: callback.href, clientId, resource: text(input.resource), scopes: ciliumScopes(input.scopes)}
+}
+
+function ciliumPortal(value: unknown, primary: CiliumBrowserInputs): CiliumPortalFixture | undefined {
+  if (value === undefined) return undefined
+  const input = object(value)
+  const web = ciliumHttps(input.webUrl)
+  const yuheng = ciliumHttps(primary.webUrl)
+  const suffix = 'xingyuan/yuheng/dashboard'
+  // A Wujie-hosted child can complete an OAuth popup only with the deployed same-origin frontend.
+  if (!web.pathname.endsWith('/' + suffix) || web.origin !== yuheng.origin) rejected()
+  const base = web.pathname.slice(0, -suffix.length)
+  const yuhengBase = yuheng.pathname.slice(0, -'dashboard'.length)
+  const realm = (value: unknown): CiliumPortalRealm => {
+    const row = object(value)
+    const grant = ciliumGrant(row, web, base, 'callback')
+    const child = ciliumGrant(object(row.child), yuheng, yuhengBase, 'popup')
+    if (ciliumHttps(grant.resource).href === ciliumHttps(child.resource).href
+        || ciliumHttps(child.resource).href !== ciliumHttps(primary.resource).href
+        || grant.clientId === child.clientId) rejected()
+    return {...ciliumCredentials(row, primary.root), ...grant, child}
+  }
+  const initial = realm(input.initial), next = realm(input.next)
+  if (initial.issuer !== primary.issuer || initial.tenantId !== primary.tenantId || initial.child.clientId !== primary.clientId
+      || next.tenantId === initial.tenantId || next.issuer === initial.issuer
+      || next.callbackUrl === initial.callbackUrl || next.child.callbackUrl === initial.child.callbackUrl) rejected()
+  return {webUrl: web.href, initial, next}
+}
+
+function ciliumTianji(value: unknown, primary: CiliumBrowserInputs): CiliumTianjiFixture | undefined {
+  if (value === undefined) return undefined
+  const input = object(value)
+  const web = ciliumHttps(input.webUrl)
+  const api = ciliumHttps(input.apiBaseUrl)
+  const runId = text(input.runId)
+  const route = 'runs/' + runId
+  if (!/^[A-Za-z0-9_-]{1,128}(?![\s\S])/.test(runId) || !web.pathname.endsWith('/' + route)) rejected()
+  const grant = ciliumGrant(input, web, web.pathname.slice(0, -route.length), 'callback')
+  if (grant.clientId === primary.clientId || ciliumHttps(grant.resource).href === ciliumHttps(primary.resource).href) rejected()
+  return {...grant, webUrl: web.href, apiBaseUrl: api.href.replace(/\/$/, ''), runId}
 }
 
 export function loadCiliumBrowserInputs(): CiliumBrowserInputs {
@@ -334,33 +477,18 @@ export function loadCiliumBrowserInputs(): CiliumBrowserInputs {
   if (!file) rejected('XINGYUAN_INPUT_UNAVAILABLE')
   const root = dirname(file)
   const manifest = readIntegrationJson(readPrivateFile(file, root, 16_384))
-  const https = (value: unknown) => {
-    const target = text(value)
-    let url: URL
-    try {url = new URL(target)} catch {rejected()}
-    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
-      || url.href !== target && url.href !== target + '/') rejected()
-    return url
-  }
-  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.scopes) || !manifest.scopes.includes('openid')
-    || manifest.scopes.includes('offline_access') || manifest.scopes.length > 32) rejected()
-  const scopes = manifest.scopes.map(text)
-  const tenantId = text(manifest.tenantId)
-  const issuer = https(manifest.issuer)
-  const web = https(manifest.webUrl)
-  const target = https(manifest.apiBaseUrl)
-  https(manifest.resource)
-  const callback = https(manifest.callbackUrl)
-  const clientId = text(manifest.clientId)
-  if (!/^[1-9][0-9]{0,18}$/.test(tenantId) || issuer.pathname !== `/tenants/${tenantId}`
-    || !/^[A-Za-z0-9._-]{1,128}$/.test(clientId) || !web.pathname.endsWith('/dashboard')
-    || callback.origin !== web.origin || !callback.pathname.startsWith(web.pathname.slice(0, -'dashboard'.length) + 'auth/oidc/callback/')
-    || !/\/auth\/oidc\/callback\/[A-Za-z0-9._-]{1,128}$/.test(callback.pathname)) rejected()
-  const passwordFile = text(manifest.passwordFile)
-  if (!passwordFile.startsWith(root + '/') || !isAbsolute(passwordFile) || resolve(passwordFile) !== passwordFile) rejected()
-  return {webUrl: web.href, apiBaseUrl: target.href.replace(/\/$/, ''), issuer: issuer.href,
-    tenantId, clientId, resource: text(manifest.resource), callbackUrl: callback.href, scopes,
-    username: text(manifest.username), passwordFile, root}
+  if (manifest.schemaVersion !== 1) rejected()
+  const web = ciliumHttps(manifest.webUrl)
+  if (!web.pathname.endsWith('/dashboard')) rejected()
+  const api = ciliumHttps(manifest.apiBaseUrl)
+  const grant = ciliumGrant(manifest, web, web.pathname.slice(0, -'dashboard'.length), 'callback')
+  const input = {...grant, ...ciliumCredentials(manifest, root), webUrl: web.href, apiBaseUrl: api.href.replace(/\/$/, ''),
+    evidence: ciliumEvidenceBinding(manifest.evidence),
+    mcpTasks: ciliumMcpTasks(manifest.mcpTasks, web, grant.clientId, grant.resource)}
+  const portal = ciliumPortal(manifest.portal, input)
+  const tianji = ciliumTianji(manifest.tianji, input)
+  if (input.evidence && (!input.mcpTasks || !portal || !tianji)) rejected('XINGYUAN_INPUT_INVALID')
+  return {...input, portal, tianji}
 }
 
 const discovery = process.argv.includes('--list')
@@ -432,6 +560,7 @@ export default defineConfig({
   use: {
     baseURL: 'https://127.0.0.1:28443',
     headless: true,
+    serviceWorkers: nativeSelection ? 'block' : 'allow',
     trace: 'off',
     screenshot: 'off',
     video: 'off',

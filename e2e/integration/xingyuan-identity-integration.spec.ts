@@ -1,9 +1,10 @@
-import { test as base, expect, type Page } from '@playwright/test'
+import { test as base, expect, request as apiRequest, type Page, type Request } from '@playwright/test'
 import { createHash, createPublicKey, randomBytes, randomUUID, verify as verifySignature } from 'node:crypto'
 import { createServer } from 'node:https'
 import { closeSync, existsSync, fsyncSync, linkSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { bffRefreshWaitMilliseconds, canonicalSessionProof, type CanonicalSessionProof, loadCiliumBrowserInputs, loadIntegrationInputs, privateDirectory, readPrivateFile, readIntegrationJson, taskControl, type IntegrationInputs, type IntegrationClientFact, type IntegrationPublicClientFact } from '../../playwright.integration.config'
+import {BrowserEvidenceRun} from './cilium-browser-evidence'
+import { bffRefreshWaitMilliseconds, canonicalSessionProof, type CanonicalSessionProof, loadCiliumBrowserInputs, loadIntegrationInputs, privateDirectory, readPrivateFile, readIntegrationJson, taskControl, type IntegrationInputs, type IntegrationClientFact, type IntegrationPublicClientFact, type CiliumBrowserInputs } from '../../playwright.integration.config'
 
 const test = base.extend({
   context: async ({ playwright }, provide) => {
@@ -689,58 +690,32 @@ test('CLI-006: isolated PUBLIC Code/S256 input with exact client/resource and a 
   }
 })
 
-base('CILIUM-BROWSER: deployed Yuheng PUBLIC Code/S256 and direct Resource access', async ({page}) => {
-  let stage = 'INPUTS'
+function matchesCiliumAuthorization(url: URL, grant: {clientId: string; resource: string; callbackUrl: string; scopes: string[]}): boolean {
+  const parameters = url.searchParams
+  const scopes = (parameters.get('scope') ?? '').split(' ')
+  return ['client_id', 'resource', 'redirect_uri', 'response_type', 'scope', 'code_challenge_method', 'code_challenge',
+    'nonce', 'state'].every(key => parameters.getAll(key).length === 1)
+    && parameters.get('client_id') === grant.clientId && parameters.get('resource') === grant.resource
+    && parameters.get('redirect_uri') === grant.callbackUrl && parameters.get('response_type') === 'code'
+    && scopes.length === grant.scopes.length && new Set(scopes).size === scopes.length
+    && scopes.every(scope => grant.scopes.includes(scope))
+    && parameters.get('code_challenge_method') === 'S256' && /^[A-Za-z0-9_-]{43}$/.test(parameters.get('code_challenge') ?? '')
+    && Boolean(parameters.get('state')) && Boolean(parameters.get('nonce'))
+}
+
+async function finishCiliumLogin(page: Page, input: Pick<CiliumBrowserInputs, 'issuer' | 'username' | 'passwordFile' | 'root'>, returnUrl: string,
+                                 scopes: string[], popup = false, allowPassword = true): Promise<void> {
+  const login = input.issuer + '/login'
+  const consent = input.issuer + '/consent'
+  let passwordEntered = false
+  let consented = false
   try {
-    const input = loadCiliumBrowserInputs()
-    const webOrigin = new URL(input.webUrl).origin
-    const issuerOrigin = new URL(input.issuer).origin
-    const apiOrigin = new URL(input.apiBaseUrl).origin
-    const readUrl = input.apiBaseUrl + '/api/v1/yuheng/admin/yuheng-groups'
-    const observed = {authorization: false, directRead: false, forbidden: false}
-    const approvedOrigins = new Set([webOrigin, issuerOrigin, apiOrigin])
-    await page.context().route('**/*', async route => {
-      const request = route.request()
-      const url = new URL(request.url())
-      const legacy = /(?:^|\/)(?:bff|apps\/edge-[^/]+)(?:\/|$)/.test(url.pathname)
-      if (legacy || !approvedOrigins.has(url.origin) || (url.href.startsWith(input.apiBaseUrl + '/api/') && !['GET', 'OPTIONS'].includes(request.method()))) {
-        observed.forbidden = true
-        await route.abort()
-        return
-      }
-      if (url.origin + url.pathname === input.issuer + '/oauth2/authorize') {
-        const parameters = url.searchParams
-        observed.authorization = parameters.get('client_id') === input.clientId
-          && parameters.get('resource') === input.resource && parameters.get('redirect_uri') === input.callbackUrl
-          && parameters.get('response_type') === 'code' && parameters.get('code_challenge_method') === 'S256'
-          && /^[A-Za-z0-9_-]{43}$/.test(parameters.get('code_challenge') ?? '')
-          && Boolean(parameters.get('state')) && Boolean(parameters.get('nonce'))
-        if (!observed.authorization) {
-          observed.forbidden = true
-          await route.abort()
-          return
-        }
-      }
-      await route.continue()
-    })
-    page.on('response', async response => {
-      if (response.url() !== readUrl || response.status() !== 200 || response.request().method() !== 'GET') return
-      const headers = await response.request().allHeaders()
-      observed.directRead = /^Bearer \S+$/.test(headers.authorization ?? '') && !headers.cookie && !headers['x-csrf-token']
-    })
-    stage = 'LOGIN'
-    await page.goto(input.webUrl)
-    await page.getByRole('button', {name: '使用统一身份登录'}).click()
-    const loginUrl = input.issuer + '/login'
-    const consentUrl = input.issuer + '/consent'
-    let passwordEntered = false
-    let consented = false
     for (let attempt = 0; attempt < 3; attempt++) {
-      await page.waitForURL(url => [loginUrl, consentUrl, input.webUrl].includes(url.origin + url.pathname))
+      await page.waitForURL(url => [login, consent, returnUrl].includes(url.origin + url.pathname))
       const current = new URL(page.url())
       const address = current.origin + current.pathname
-      if (address === input.webUrl) break
-      if (address === loginUrl && !passwordEntered) {
+      if (address === returnUrl) return
+      if (address === login && allowPassword && !passwordEntered) {
         passwordEntered = true
         await page.getByLabel('Username', {exact: true}).fill(input.username)
         const password = readPrivateFile(input.passwordFile, input.root, 4096)
@@ -748,28 +723,392 @@ base('CILIUM-BROWSER: deployed Yuheng PUBLIC Code/S256 and direct Resource acces
           await page.getByLabel('Password', {exact: true}).fill(password.toString('utf8').replace(/\r?\n$/, ''))
           await page.getByRole('button', {name: 'Sign in', exact: true}).click()
         } finally { password.fill(0) }
-        await page.waitForURL(url => url.origin + url.pathname !== loginUrl)
-      } else if (address === consentUrl && !consented) {
+        await page.waitForURL(url => url.origin + url.pathname !== login)
+      } else if (address === consent && !consented) {
         consented = true
         const checkboxes = await page.locator('input[type="checkbox"][name="scope"]').all()
-        if (!checkboxes.length) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+        if (checkboxes.length === 0) throw new Error('XINGYUAN_VERIFICATION_FAILED')
         for (const checkbox of checkboxes) {
-          if (!input.scopes.includes(await checkbox.getAttribute('value') ?? '')) throw new Error('XINGYUAN_TARGET_UNSAFE')
+          if (!scopes.includes(await checkbox.getAttribute('value') ?? '')) throw new Error('XINGYUAN_TARGET_UNSAFE')
           await checkbox.check()
         }
         await page.getByRole('button', {name: 'Allow selected permissions', exact: true}).click()
-        await page.waitForURL(url => url.origin + url.pathname !== consentUrl)
+        await page.waitForURL(url => url.origin + url.pathname !== consent)
       } else throw new Error('XINGYUAN_VERIFICATION_FAILED')
     }
-    stage = 'RESOURCE'
+  } catch (error) {
+    // A successful popup can close just after relaying its code. The opener must still prove its grant.
+    if (!popup || !page.isClosed()) throw error
+    return
+  }
+  throw new Error('XINGYUAN_VERIFICATION_FAILED')
+}
+
+async function ciliumReadStatus(url: string, authorization: string): Promise<number> {
+  const client = await apiRequest.newContext({ignoreHTTPSErrors: false})
+  try {
+    const response = await client.get(url, {headers: {Authorization: authorization},
+      maxRedirects: 0, timeout: 15_000, failOnStatusCode: false})
+    return response.status()
+  } finally { await client.dispose() }
+}
+
+type CiliumRead = Readonly<{authorization: string; fingerprint: string; tenantId: string; expiresAt: number; issuer: string}>
+
+function observedCiliumRead(authorization: string): CiliumRead {
+  // The real resource already accepted this bearer. Claims correlate that request with the configured realm and expiry.
+  if (!/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)
+      || authorization.length > 16_384) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+  const claims = readIntegrationJson(Buffer.from(authorization.split('.')[1]!, 'base64url'))
+  if (typeof claims.exp !== 'number' || !Number.isSafeInteger(claims.exp) || claims.exp * 1000 > Date.now() + 610_000
+      || typeof claims.tenant_id !== 'string' || typeof claims.iss !== 'string') throw new Error('XINGYUAN_VERIFICATION_FAILED')
+  return {authorization, fingerprint: createHash('sha256').update(authorization).digest('hex'),
+    tenantId: claims.tenant_id, expiresAt: claims.exp * 1000, issuer: claims.iss}
+}
+
+async function ensureBrowserStorageHasNoCredentials(page: Page): Promise<void> {
+  const hasStoredCredentials = await page.evaluate(() => {
+    const secretKey = /(?:access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret)/i
+    const jwt = /(?:^|[^A-Za-z0-9_-])eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/
+    return [localStorage, sessionStorage].some(storage => Object.keys(storage)
+      .some(key => secretKey.test(key) || jwt.test(storage.getItem(key) ?? '')))
+  })
+  expect(hasStoredCredentials).toBe(false)
+}
+
+async function expectTianjiStream(page: Page, eventsUrl: string, scope: {tenantId: string; issuer: string},
+                                   resumed: boolean) {
+  const target = new URL(eventsUrl)
+  const response = await page.waitForResponse(response => {
+    const url = new URL(response.url())
+    const cursor = url.searchParams.get('afterSequence') ?? ''
+    return url.origin === target.origin && url.pathname === target.pathname
+      && url.searchParams.get('limit') === '100' && (resumed ? /^[1-9][0-9]{0,15}$/.test(cursor) : cursor === '0')
+      && response.request().method() === 'GET'
+  })
+  const cursor = Number(new URL(response.url()).searchParams.get('afterSequence'))
+  expect(Number.isSafeInteger(cursor)).toBe(true)
+  expect(response.status()).toBe(200)
+  expect((await response.headerValue('content-type'))?.split(';')[0]).toBe('text/event-stream')
+  const headers = await response.request().allHeaders()
+  const read = observedCiliumRead(headers.authorization ?? '')
+  expect(read.tenantId === scope.tenantId && read.issuer === scope.issuer
+      && headers['x-egon-tianji-tenant'] === scope.tenantId && !headers.cookie
+      && headers['last-event-id'] === (cursor ? String(cursor) : undefined)).toBe(true)
+  return {request: response.request(), cursor}
+}
+
+const ciliumUserMenu = /^(?:User Menu|用户菜单)$/
+
+base('CILIUM-BROWSER: deployed Yuheng PUBLIC Code/S256 and direct Resource access', async ({page}) => {
+  let stage = 'INPUTS'
+  try {
+    const input = loadCiliumBrowserInputs()
+    const proof = input.evidence ? new BrowserEvidenceRun(input.evidence, readPrivateFile) : undefined
+    const {mcpTasks: mcp, portal, tianji} = input
+    const primaryRead = input.apiBaseUrl + '/api/v1/yuheng/admin/yuheng-groups'
+    const mcpList = mcp && mcp.apiBaseUrl + '/api/v1/yuheng/admin/mcp/tasks'
+    const secondaryRead = mcpList && mcpList + '?' + new URLSearchParams({tenantId: input.tenantId})
+    const resourceBases = [input.apiBaseUrl, ...(mcp ? [mcp.apiBaseUrl] : []), ...(tianji ? [tianji.apiBaseUrl] : [])]
+    const oauth = [{...input, role: 'standalone'},
+      ...(mcp ? [{...mcp, issuer: input.issuer, callbackUrl: mcp.popupCallbackUrl, role: 'mcp'}] : []),
+      ...(tianji ? [{...tianji, issuer: input.issuer, role: 'tianji'}] : []),
+      ...(portal ? [portal.initial, portal.next].flatMap((realm, index) => [
+        {...realm, role: 'portal-' + index}, {...realm.child, issuer: realm.issuer, role: 'child-' + index},
+      ]) : [])]
+    const approvedOrigins = new Set([input.webUrl, ...resourceBases, ...oauth.map(grant => grant.issuer),
+      ...(portal ? [portal.webUrl] : []), ...(tianji ? [tianji.webUrl] : [])].map(value => new URL(value).origin))
+    const observed: {primary?: CiliumRead; secondary?: CiliumRead; forbidden: boolean} = {forbidden: false}
+    const getPrimary = () => observed.primary
+    const requestTenant = new WeakMap<Request, string>()
+    const checkedRequests = new Set<string>()
+    const checkedExchanges = new Set<string>()
+    const matchTokenRequest = (endpoint: string, fields: URLSearchParams) => oauth.find(grant =>
+      endpoint === grant.issuer + '/oauth2/token' && fields.get('client_id') === grant.clientId
+      && fields.get('redirect_uri') === grant.callbackUrl && fields.get('resource') === grant.resource)
+    const tokenEndpoints = new Set(oauth.map(grant => grant.issuer + '/oauth2/token'))
+    let activeTenant = input.tenantId
+    let signedOut = false
+
+    await page.context().route('**/*', async route => {
+      const request = route.request()
+      const url = new URL(request.url())
+      const legacy = /(?:^|\/)(?:bff|apps\/edge-[^/]+)(?:\/|$)/.test(url.pathname)
+      const resourceApi = resourceBases.some(base => url.href.startsWith(base + '/api/'))
+      if (legacy || !approvedOrigins.has(url.origin)
+          || (resourceApi && !['GET', 'OPTIONS'].includes(request.method()))
+          || (signedOut && resourceApi && request.method() === 'GET')) {
+        observed.forbidden = true
+        await route.abort()
+        return
+      }
+      if (tokenEndpoints.has(url.origin + url.pathname) && request.method() === 'POST') {
+        const fields = new URLSearchParams(request.postData() ?? '')
+        if (!matchTokenRequest(url.href, fields) || fields.get('grant_type') !== 'authorization_code'
+            || fields.has('client_secret') || fields.has('refresh_token') || (await request.allHeaders()).authorization
+            || !/^[A-Za-z0-9._~-]{43,128}$/.test(fields.get('code_verifier') ?? '')) {
+          observed.forbidden = true
+          await route.abort()
+          return
+        }
+      }
+      if (resourceApi) {
+        if ((await request.allHeaders()).cookie) {
+          observed.forbidden = true
+          await route.abort()
+          return
+        }
+        requestTenant.set(request, activeTenant)
+      }
+      if (oauth.some(grant => url.origin + url.pathname === grant.issuer + '/oauth2/authorize')) {
+        const accepted = oauth.find(grant => url.origin + url.pathname === grant.issuer + '/oauth2/authorize'
+          && matchesCiliumAuthorization(url, grant))
+        if (!accepted) {
+          observed.forbidden = true
+          await route.abort()
+          return
+        }
+        checkedRequests.add(accepted.role)
+      }
+      await route.continue()
+    })
+
+    page.context().on('response', async response => {
+      const url = response.url()
+      if (tokenEndpoints.has(url) && response.request().method() === 'POST' && response.status() === 200) {
+        try {
+          const grant = matchTokenRequest(url, new URLSearchParams(response.request().postData() ?? ''))
+          const result = await response.json()
+          if (!grant || typeof result?.access_token !== 'string' || !result.access_token
+              || Object.hasOwn(result, 'refresh_token') || Object.hasOwn(result, 'client_secret')) {
+            observed.forbidden = true
+          } else {
+            checkedExchanges.add(grant.role)
+          }
+        } catch { observed.forbidden = true }
+        return
+      }
+      if ((url !== primaryRead && url !== secondaryRead) || response.status() !== 200 || response.request().method() !== 'GET') return
+      try {
+        const headers = await response.request().allHeaders()
+        if (!/^Bearer \S+$/.test(headers.authorization ?? '') || headers.cookie || headers['x-csrf-token']) {
+          observed.forbidden = true
+          return
+        }
+        const accepted = observedCiliumRead(headers.authorization)
+        const expectedTenant = requestTenant.get(response.request())
+        if (accepted.tenantId !== expectedTenant || (url === secondaryRead && accepted.issuer !== input.issuer)) {
+          observed.forbidden = true
+          return
+        }
+        const payload: unknown = await response.json()
+        const items = Array.isArray(payload) ? payload : payload && typeof payload === 'object'
+          && 'success' in payload && payload.success === true && 'data' in payload ? payload.data : undefined
+        if (expectedTenant !== activeTenant || !Array.isArray(items)) return
+        if (url === primaryRead) observed.primary = accepted
+        if (url === secondaryRead) observed.secondary = accepted
+      } catch {
+        observed.forbidden = true
+      }
+    })
+
+    stage = 'LOGIN'
+    await page.goto(input.webUrl)
+    await page.getByRole('button', {name: '使用统一身份登录'}).click()
+    await finishCiliumLogin(page, input, input.webUrl, input.scopes)
     await expect(page.getByRole('heading', {name: '接入总览'})).toBeVisible()
-    await expect.poll(() => observed.directRead).toBe(true)
-    expect(observed.authorization).toBe(true)
+    await expect.poll(() => Boolean(observed.primary)).toBe(true)
+    expect(checkedRequests.has('standalone')).toBe(true)
+    expect(observed.forbidden).toBe(false)
+    proof?.record('STANDALONE_SIGN_IN')
+
+    if (mcp) {
+      stage = 'DIRECT_REST'
+      await page.goto(mcp.webUrl)
+      await page.getByRole('button', {name: '使用统一身份登录'}).click()
+      await finishCiliumLogin(page, input, mcp.webUrl, input.scopes)
+      await page.getByRole('tab', {name: 'Tasks'}).click()
+      const popupPromise = page.waitForEvent('popup')
+      await page.getByRole('button', {name: '授权任务管理'}).click()
+      const popup = await popupPromise
+      await finishCiliumLogin(popup, input, mcp.popupCallbackUrl, mcp.scopes, true)
+      await page.getByRole('button', {name: /查\s*询/}).click()
+      await expect.poll(() => Boolean(observed.secondary)).toBe(true)
+      expect(checkedRequests.has('mcp')).toBe(true)
+      expect(observed.primary?.fingerprint !== observed.secondary?.fingerprint).toBe(true)
+      expect(observed.forbidden).toBe(false)
+      proof?.record('DIRECT_REST')
+      if (proof && mcpList && secondaryRead && portal) {
+        stage = 'WRONG_AUDIENCE'
+        const {primary, secondary} = observed
+        if (!primary || !secondary) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+        expect(await ciliumReadStatus(primaryRead, primary.authorization)).toBe(200)
+        expect(await ciliumReadStatus(secondaryRead, primary.authorization)).toBe(401)
+        proof.record('WRONG_AUDIENCE')
+
+        stage = 'WRONG_TENANT'
+        expect(await ciliumReadStatus(secondaryRead, secondary.authorization)).toBe(200)
+        const otherTenant = mcpList + '?' + new URLSearchParams({tenantId: portal.next.tenantId})
+        expect(await ciliumReadStatus(otherTenant, secondary.authorization)).toBe(404)
+        proof.record('WRONG_TENANT')
+      }
+    }
+
     stage = 'LOCAL_LOGOUT'
-    await page.getByRole('button', {name: 'User Menu'}).click()
+    await page.getByRole('button', {name: ciliumUserMenu}).click()
+    signedOut = true
     await page.getByText('退出玉衡', {exact: true}).click()
     await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible()
+    await page.goto(input.webUrl)
+    await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible()
+    await expect(page.getByRole('heading', {name: '接入总览'})).toHaveCount(0)
     expect(observed.forbidden).toBe(false)
+    // Reauthorizing without a password proves the issuer SSO session survived application logout.
+    signedOut = false
+    checkedRequests.delete('standalone')
+    observed.primary = undefined
+    await page.getByRole('button', {name: '使用统一身份登录'}).click()
+    await finishCiliumLogin(page, input, input.webUrl, input.scopes, false, false)
+    await expect(page.getByRole('heading', {name: '接入总览'})).toBeVisible()
+    await expect.poll(() => Boolean(observed.primary)).toBe(true)
+    expect(checkedRequests.has('standalone')).toBe(true)
+    expect(observed.forbidden).toBe(false)
+    proof?.record('LOCAL_LOGOUT')
+
+    if (proof) {
+      stage = 'ACCESS_REAUTHORIZE'
+      const expiring = getPrimary()
+      if (!expiring || expiring.expiresAt <= Date.now()) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+      await expect(page.getByRole('button', {name: '使用统一身份登录'})).toBeVisible({timeout: 625_000})
+      await expect.poll(() => Date.now() >= expiring.expiresAt, {timeout: 610_000, intervals: [1000]}).toBe(true)
+      expect(getPrimary()?.fingerprint === expiring.fingerprint).toBe(true)
+      await expect.poll(async () => ciliumReadStatus(primaryRead, expiring.authorization),
+        {timeout: 75_000, intervals: [1000, 5000]}).toBe(401)
+      observed.primary = undefined
+      checkedRequests.delete('standalone')
+      checkedExchanges.delete('standalone')
+      await page.getByRole('button', {name: '使用统一身份登录'}).click()
+      await finishCiliumLogin(page, input, input.webUrl, input.scopes, false, false)
+      await expect(page.getByRole('heading', {name: '接入总览'})).toBeVisible()
+      await expect.poll(() => Boolean(observed.primary) && checkedExchanges.has('standalone')).toBe(true)
+      expect(checkedRequests.has('standalone')).toBe(true)
+      const renewed = getPrimary()
+      expect(renewed?.fingerprint !== expiring.fingerprint && renewed?.tenantId === input.tenantId).toBe(true)
+      await ensureBrowserStorageHasNoCredentials(page)
+      proof.record('ACCESS_REAUTHORIZE')
+
+      stage = 'GLOBAL_LOGOUT'
+      const priorGrant = renewed?.authorization
+      if (!priorGrant) throw new Error('XINGYUAN_VERIFICATION_FAILED')
+      await page.getByRole('button', {name: ciliumUserMenu}).click()
+      signedOut = true
+      await page.getByText('退出统一身份', {exact: true}).click()
+      const logout = input.issuer + '/logout'
+      await page.waitForURL(url => url.origin + url.pathname === logout)
+      await expect(page.getByRole('heading', {name: 'Sign out of this SSO sign-in'})).toBeVisible()
+      const confirmation = page.waitForResponse(response => response.url() === logout && response.request().method() === 'POST')
+      await page.getByRole('button', {name: 'Sign out', exact: true}).click()
+      expect([204, 303].includes((await confirmation).status())).toBe(true)
+      expect(await ciliumReadStatus(primaryRead, priorGrant)).toBe(401)
+
+      await page.goto(input.webUrl)
+      await page.getByRole('button', {name: '使用统一身份登录'}).click()
+      await page.waitForURL(url => url.origin + url.pathname === input.issuer + '/login')
+      await expect(page.getByLabel('Password', {exact: true})).toBeVisible()
+      expect(observed.forbidden).toBe(false)
+      proof.record('GLOBAL_LOGOUT')
+    }
+
+    if (proof && portal && tianji) {
+      stage = 'PORTAL_SIGN_IN'
+      signedOut = false
+      const portalPage = await page.context().newPage()
+      await portalPage.goto(portal.webUrl)
+      await expect(portalPage.getByText('登录后可在门户中打开平台', {exact: true})).toBeVisible()
+      const portalMenu = portalPage.locator('.portal-layout > .ant-layout > header')
+        .getByRole('button', {name: ciliumUserMenu})
+      await portalMenu.click()
+      await portalPage.getByRole('menuitem', {name: '登录', exact: true}).click()
+      await finishCiliumLogin(portalPage, portal.initial, portal.webUrl, portal.initial.scopes)
+      const child = portalPage.getByTestId('wujie-host-yuheng')
+      const signInChild = async (realm: typeof portal.initial, index: number) => {
+        observed.primary = undefined
+        const popupPromise = portalPage.waitForEvent('popup')
+        await child.getByRole('button', {name: '使用统一身份登录'}).click()
+        await finishCiliumLogin(await popupPromise, realm, realm.child.callbackUrl, realm.child.scopes, true)
+        await expect(child.getByRole('heading', {name: '接入总览'})).toBeVisible()
+        await expect.poll(() => getPrimary()?.issuer === realm.issuer && getPrimary()?.tenantId === realm.tenantId
+          && ['portal-', 'child-'].every(key => checkedRequests.has(key + index) && checkedExchanges.has(key + index))).toBe(true)
+        await ensureBrowserStorageHasNoCredentials(portalPage)
+        expect(observed.forbidden).toBe(false)
+      }
+      await signInChild(portal.initial, 0)
+      const previousChild = getPrimary()
+      proof.record('PORTAL_SIGN_IN')
+
+      stage = 'TENANT_SWITCH'
+      await portalMenu.click()
+      await expect(portalPage.getByRole('menuitem', {name: '租户 ' + portal.initial.tenantId, exact: true})).toBeVisible()
+      await portalPage.getByRole('menuitem', {name: '切换到租户 ' + portal.next.tenantId, exact: true}).click()
+      activeTenant = portal.next.tenantId
+      await finishCiliumLogin(portalPage, portal.next, portal.webUrl, portal.next.scopes)
+      await expect(child.getByRole('heading', {name: '接入总览'})).toHaveCount(0)
+      await signInChild(portal.next, 1)
+      expect(Boolean(previousChild && getPrimary() && previousChild.fingerprint !== getPrimary()?.fingerprint)).toBe(true)
+      await portalMenu.click()
+      await expect(portalPage.getByRole('menuitem', {name: '租户 ' + activeTenant, exact: true})).toBeVisible()
+      await portalPage.close()
+      proof.record('TENANT_SWITCH')
+
+      stage = 'SSE_RESUME'
+      activeTenant = input.tenantId
+      const tianjiPage = await page.context().newPage()
+      const runUrl = tianji.apiBaseUrl + '/api/tianji/v1/agent-runs/' + tianji.runId
+      const eventsUrl = runUrl + '/events'
+      await tianjiPage.goto(tianji.webUrl)
+      const [initial] = await Promise.all([
+        expectTianjiStream(tianjiPage, eventsUrl, input, false),
+        (async () => {
+          await tianjiPage.getByRole('button', {name: '登录', exact: true}).click()
+          await finishCiliumLogin(tianjiPage, input, tianji.webUrl, tianji.scopes)
+        })(),
+      ])
+      await expect(tianjiPage.getByRole('heading', {name: '运行详情'})).toBeVisible()
+      const events = tianjiPage.locator('.event-list > li')
+      await expect(events.first()).toBeVisible()
+      const initialSequence = Number((await events.first().innerText()).match(/^#(\d+) /)?.[1])
+      expect(initialSequence).toBe(1)
+      await expect(tianjiPage.getByText('实时', {exact: true})).toBeVisible()
+      const [resumed] = await Promise.all([
+        expectTianjiStream(tianjiPage, eventsUrl, input, true),
+        tianjiPage.waitForEvent('requestfailed', {predicate: request => request === initial.request}),
+        tianjiPage.getByRole('button', {name: '刷新', exact: true}).click(),
+      ])
+      expect(resumed.cursor).toBeGreaterThanOrEqual(initialSequence)
+      await expect(events.first()).toBeVisible()
+      const resumedSequence = Number((await events.first().innerText()).match(/^#(\d+) /)?.[1])
+      expect(resumedSequence).toBe(resumed.cursor + 1)
+      await expect(tianjiPage.getByText('实时', {exact: true})).toBeVisible()
+
+      await tianjiPage.getByRole('button', {name: ciliumUserMenu}).click()
+      signedOut = true
+      await Promise.all([
+        tianjiPage.waitForEvent('requestfailed', {predicate: request => request === resumed.request}),
+        tianjiPage.getByRole('menuitem', {name: '退出登录', exact: true}).click(),
+      ])
+      await expect(tianjiPage.getByText('登录天机', {exact: true})).toBeVisible()
+      await expect(events).toHaveCount(0)
+      await ensureBrowserStorageHasNoCredentials(tianjiPage)
+      expect(observed.forbidden).toBe(false)
+      proof.record('SSE_RESUME')
+
+      stage = 'BROWSER_CREDENTIAL_BOUNDARY'
+      const requiredGrants = oauth.map(grant => grant.role)
+      await expect.poll(() => requiredGrants.every(role => checkedRequests.has(role) && checkedExchanges.has(role))).toBe(true)
+      expect(observed.forbidden).toBe(false)
+      proof.record('BROWSER_CREDENTIAL_BOUNDARY')
+      proof.seal()
+    }
   } catch {
     throw new Error(`XINGYUAN_CILIUM_BROWSER_FAILED:${stage}`)
   }
