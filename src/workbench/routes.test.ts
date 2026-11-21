@@ -14,6 +14,16 @@ import { gatewayApi } from '../api/gatewayApi'
 
 const mockAuthState = vi.hoisted(() => ({
   authorization: null as unknown,
+  tianshuGrant: {
+    actor: undefined as { issuer: string; tenantId: string; subject: string } | undefined,
+    epoch: 0,
+    hasScope: (() => false) as () => boolean,
+    configured: true,
+    pending: false,
+    error: undefined as string | undefined,
+    standalone: undefined as string | undefined,
+    authorize: vi.fn(),
+  },
   login: vi.fn(),
   logout: vi.fn(),
   refreshAuthorization: vi.fn(),
@@ -31,6 +41,9 @@ vi.mock('../auth/AuthContext', () => ({
     refreshAuthorization: mockAuthState.refreshAuthorization,
   }),
   useMcpRuntimeGrant: () => ({
+    actor: undefined,
+    hasScope: () => false,
+    configured: true,
     authorized: false,
     pending: false,
     error: undefined,
@@ -38,14 +51,7 @@ vi.mock('../auth/AuthContext', () => ({
     authorize: vi.fn(),
     clear: vi.fn(),
   }),
-  useTianshuCatalogGrant: () => ({
-    authorized: false,
-    pending: false,
-    error: undefined,
-    epoch: 0,
-    authorize: vi.fn(),
-    clear: vi.fn(),
-  }),
+  useTianshuCatalogGrant: () => mockAuthState.tianshuGrant,
 }))
 
 vi.mock('../permissions/FieldCatalog', () => ({
@@ -53,6 +59,7 @@ vi.mock('../permissions/FieldCatalog', () => ({
   useWritableFields: () => true,
 }))
 
+import { llmApi } from '../api/llm'
 import { GatewayGroupsPage } from '../features/gateway-groups/GatewayGroupsPage'
 import { GatewayGroupDetailPage } from '../features/gateway-groups/GatewayGroupDetailPage'
 import { DashboardPage } from '../features/dashboard/DashboardPage'
@@ -63,6 +70,11 @@ import { CatalogPage } from '../features/interface-catalog/CatalogPage'
 import { OperationPage } from '../features/interface-catalog/OperationPage'
 import { ApplicationsPage } from '../features/applications/ApplicationsPage'
 import { OpenApiSyncPage } from '../features/openapi/OpenApiSyncPage'
+import { McpServersPage } from '../features/mcp/McpServersPage'
+import { McpServerWorkbenchPage } from '../features/mcp/McpServerWorkbenchPage'
+import { LlmConfigurationPage } from '../features/llm/LlmConfigurationPage'
+import { TracesPage } from '../features/observability/TracesPage'
+import { AuditPage } from '../features/audit/AuditPage'
 import {
   allowsSnapshotRequirement,
   snapshotContext,
@@ -437,5 +449,114 @@ describe('yuheng gateway, catalog, and release workbench views', () => {
       tabKey: '["yuheng","yuheng.page.yuheng.groups.groupId.draft.policies","grp-9"]',
     })
     expect(dirtyCheck).toEqual(expect.objectContaining({ ok: true, dirty: true }))
+  })
+
+  it('renders Step 13 list views (McpServersPage, TracesPage, AuditPage) in WorkspaceList without h2 titles and omits h2 with leave guard on McpServerWorkbenchPage and LlmConfigurationPage', async () => {
+    mockAuthState.authorization = authorizationFixture('yuheng', [
+      'yuheng:read',
+      'yuheng:mcp:read',
+      'yuheng:mcp:write',
+      'yuheng:llm:read',
+      'yuheng:llm:write',
+      'yuheng:drafts:write',
+    ])
+    mockAuthState.tianshuGrant = {
+      actor: { issuer: 'https://identity.example/tenants/1', tenantId: '1', subject: 'user-a' },
+      epoch: 1,
+      hasScope: () => true,
+      configured: true,
+      pending: false,
+      error: undefined,
+      standalone: undefined,
+      authorize: vi.fn(),
+    }
+
+    vi.spyOn(gatewayApi, 'groups').mockResolvedValue([{
+      id: 'grp-1',
+      gatewayGroupCode: 'orders',
+      displayName: 'Orders Group',
+      env: 'dev',
+      namespace: 'default',
+      enabled: true,
+      revision: 1,
+    }] as never)
+    vi.spyOn(gatewayApi, 'draft').mockResolvedValue({ revision: 1, status: 'EDITABLE', routes: [], policies: [] } as never)
+    vi.spyOn(gatewayApi, 'draftDiff').mockResolvedValue({ revision: 1, exposureIssues: [] } as never)
+    vi.spyOn(gatewayApi, 'tianshuMcpCatalog').mockResolvedValue({ records: [], page: { total: 0, pageNo: 1, pageSize: 20 } } as never)
+    vi.spyOn(gatewayApi, 'tianshuMcpResource').mockResolvedValue({
+      id: '9001',
+      resourceKey: 'order-mcp',
+      displayName: 'Order MCP',
+      bizCode: 'xingyuan',
+      namespaceCode: 'default',
+      envCode: 'dev',
+      appCode: 'orders',
+    } as never)
+    vi.spyOn(gatewayApi, 'tianshuMcpVersions').mockResolvedValue({
+      records: [{
+        id: 'ver-1',
+        versionNo: '1',
+        digestSha256: 'a'.repeat(64),
+        publishedTime: '2026-09-21T10:00:00Z',
+      }],
+      page: { total: 1, pageNo: 1, pageSize: 20 },
+    } as never)
+    vi.spyOn(gatewayApi, 'traces').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
+    vi.spyOn(gatewayApi, 'audits').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
+    vi.spyOn(llmApi, 'channels').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
+    vi.spyOn(llmApi, 'models').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
+
+    const listCases = [
+      { path: '/mcp/servers', pattern: '/mcp/servers', element: createElement(McpServersPage) },
+      { path: '/observability/traces?env=dev&namespace=default', pattern: '/observability/traces', element: createElement(TracesPage) },
+      { path: '/audit?env=dev&namespace=default', pattern: '/audit', element: createElement(AuditPage) },
+    ]
+    for (const item of listCases) {
+      const { container } = renderInYuhengWorkbench(item.path, item.pattern, item.element)
+      await waitFor(() => expect(container.querySelector('[data-region="table"]')).toBeInTheDocument())
+      expect(container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+      cleanup()
+    }
+
+    const mcpTabKey = '["yuheng","yuheng.page.mcp.servers.serverId","grp-1","9001"]'
+    const mcpView = renderInYuhengWorkbench(
+      '/mcp/servers/grp-1/9001',
+      '/mcp/servers/:groupId/:serverId',
+      createElement(McpServerWorkbenchPage),
+    )
+    await mcpView.port()?.present({
+      mode: 'show',
+      navigationId: 1,
+      tabKey: mcpTabKey,
+      target: { path: '/mcp/servers/grp-1/9001', search: '' },
+      signal: new AbortController().signal,
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: '选择此版本' })).toBeInTheDocument())
+    expect(mcpView.container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '选择此版本' }))
+    expect(mcpView.port()!.checkLeave({ reason: 'close', tabKey: mcpTabKey })).toEqual(
+      expect.objectContaining({ ok: true, dirty: true }),
+    )
+    cleanup()
+
+    const llmTabKey = '["yuheng","yuheng.page.llm.configuration"]'
+    const llmView = renderInYuhengWorkbench(
+      '/llm/configuration',
+      '/llm/configuration',
+      createElement(LlmConfigurationPage),
+    )
+    await llmView.port()?.present({
+      mode: 'show',
+      navigationId: 2,
+      tabKey: llmTabKey,
+      target: { path: '/llm/configuration', search: '' },
+      signal: new AbortController().signal,
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: '新建渠道' })).toBeInTheDocument())
+    expect(llmView.container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '新建渠道' }))
+    expect(llmView.port()!.checkLeave({ reason: 'close', tabKey: llmTabKey })).toEqual(
+      expect.objectContaining({ ok: true, dirty: true }),
+    )
   })
 })

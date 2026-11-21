@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench, useWorkbenchLeaveGuard } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {
@@ -99,6 +100,7 @@ const modelToForm = (model?: LlmModel): ModelForm => ({
 // 模型网关配置页（§12.1「模型管理」）：只读需要 yuheng:llm:read，写操作额外需要 llm:write。
 // secretRef 只是部署引用名，页面上任何分支都不会显示或回显密钥解析值。
 export const LlmConfigurationPage = () => {
+  const { embedded, activeTabKey } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
   const canWriteFieldsWritable = useWritableFields('LlmChannelCommandDTO', 'LlmModelCommandDTO', 'LlmRouteBindingDTO')
@@ -219,6 +221,11 @@ export const LlmConfigurationPage = () => {
     saveModel.mutate({values, original: modelDraft.original})
   }
 
+  useWorkbenchLeaveGuard(activeTabKey ?? '["yuheng","yuheng.page.llm.configuration"]', {
+    dirty: channelDraft.open || modelDraft.open,
+    pendingMutation: saveChannel.isPending || toggleChannel.isPending || saveModel.isPending,
+  })
+
   const listError = channels.error ?? models.error
   if (channels.isLoading || models.isLoading) return <LoadingBlock />
   if (!channels.data || !models.data) {
@@ -235,9 +242,11 @@ export const LlmConfigurationPage = () => {
 
   return (
     <Space direction="vertical" size="middle" style={{width: '100%'}}>
-      <Typography.Title level={2} style={{marginBottom: 0}}>
-        模型网关配置
-      </Typography.Title>
+      {!embedded && (
+        <Typography.Title level={2} style={{marginBottom: 0}}>
+          模型网关配置
+        </Typography.Title>
+      )}
       <Alert
         type="info"
         showIcon

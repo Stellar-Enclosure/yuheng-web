@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench, useWorkbenchLeaveGuard } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Form, Input, Space, Table, Tabs, Typography } from 'antd'
 import { useState } from 'react'
@@ -27,6 +28,7 @@ export const McpServerWorkbenchPage = () => {
 }
 
 function McpServerWorkbench({ groupId, serverId }: { groupId: string; serverId: string }) {
+  const { embedded, activeTabKey } = useEmbeddedWorkbench()
   const auth = useTianshuCatalogGrant()
   const actor = auth.actor
   const canRead = Boolean(actor && auth.hasScope(tianshuCatalogReadScope))
@@ -101,6 +103,12 @@ function McpServerWorkbench({ groupId, serverId }: { groupId: string; serverId: 
     ]),
   })
 
+  const workbenchTabKey = activeTabKey ?? JSON.stringify(['yuheng', 'yuheng.page.mcp.servers.serverId', groupId, serverId])
+  useWorkbenchLeaveGuard(workbenchTabKey, {
+    dirty: Boolean(selection || saveMapping.error),
+    pendingMutation: saveMapping.isPending,
+  })
+
   if (groups.isLoading || draft.isLoading) return <LoadingBlock />
   if (groups.error) return <QueryFailure error={groups.error} retry={() => void groups.refetch()} />
   if (!group) return <Alert type="warning" title="请从 MCP 目录选择玉衡分组与 SI 资源。" />
@@ -111,10 +119,11 @@ function McpServerWorkbench({ groupId, serverId }: { groupId: string; serverId: 
   const resourceKey = pinned?.resourceKey ?? target?.resourceKey
   const link = tianshuConsoleLink(serverId)
   return (
-    <section>
+    <section style={{ width: '100%' }}>
       <Space className="page-title" align="center" wrap>
         <Link to={`/mcp/servers?${new URLSearchParams({group: group.id})}`}>返回 MCP 目录</Link>
-        <Typography.Title level={2}>{target?.displayName ?? resourceKey ?? serverId}</Typography.Title>
+        {!embedded && <Typography.Title level={2}>{target?.displayName ?? resourceKey ?? serverId}</Typography.Title>}
+        {embedded && <Typography.Text strong>{target?.displayName ?? resourceKey ?? serverId}</Typography.Text>}
         {link && <a href={link} target="_blank" rel="noreferrer">在天枢查看定义</a>}
       </Space>
       <Space direction="vertical" className="full-width" size="large">
