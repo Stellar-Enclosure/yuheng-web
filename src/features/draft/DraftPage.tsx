@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench, useWorkbenchLeaveGuard } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -82,6 +83,18 @@ type RouteOperationState = {
 export const DraftPage = () => {
   const { groupId = '' } = useParams()
   const location = useLocation()
+  const variant = location.pathname.endsWith('/policies') ? 'policies' : 'routes'
+  return <DraftPageInner key={`${groupId}:${variant}`} groupId={groupId} variant={variant} />
+}
+
+const DraftPageInner = ({
+  groupId,
+  variant,
+}: {
+  groupId: string
+  variant: 'routes' | 'policies'
+}) => {
+  const { embedded, activeTabKey } = useEmbeddedWorkbench()
   const queryClient = useQueryClient()
   const canWriteFieldsWritable = useWritableFields('GatewayDraftMutationRequestDTO', 'GatewayDraftRouteRequestDTO', 'GatewayDraftPolicyRequestDTO')
   const canEditDraft = useCapability('yuheng.button.DraftPage.canWrite') && canWriteFieldsWritable
@@ -341,7 +354,16 @@ export const DraftPage = () => {
     }
   }
 
-  const active = location.pathname.endsWith('/policies') ? 'policies' : 'routes'
+  const active = variant
+  const draftPageId = variant === 'policies'
+    ? 'yuheng.page.yuheng.groups.groupId.draft.policies'
+    : 'yuheng.page.yuheng.groups.groupId.draft.routes'
+  const draftTabKey = activeTabKey ?? JSON.stringify(['yuheng', draftPageId, groupId])
+  useWorkbenchLeaveGuard(draftTabKey, {
+    dirty: routeOpen || policyOpen || Boolean(localConflict),
+    pendingMutation:
+      saveRoute.isPending || savePolicy.isPending || deleteRoute.isPending || deletePolicy.isPending,
+  })
   const watchedRoute = Form.useWatch([], routeForm) as Partial<RouteEditorValues> | undefined
   const currentOperationId = watchedRoute?.operationId?.trim()
   const currentOperation = routeOperation?.operationId === currentOperationId
@@ -368,8 +390,8 @@ export const DraftPage = () => {
   if (draft.isLoading) return <LoadingBlock />
   if (draft.error || !draft.data) return <QueryFailure error={draft.error} />
   return (
-    <section>
-      <Typography.Title level={2}>Draft 工作区</Typography.Title>
+    <section style={{ width: '100%' }}>
+      {!embedded && <Typography.Title level={2}>Draft 工作区</Typography.Title>}
       <Space direction="vertical" className="full-width">
         <Alert
           type="info"

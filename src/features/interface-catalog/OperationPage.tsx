@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -77,6 +78,7 @@ const OpenApiUnavailable = () => (
 )
 
 export const OperationPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const { operationId = '' } = useParams()
   const queryClient = useQueryClient()
   const canWriteFieldsWritable = useWritableFields('GatewayManualDefinitionRequestDTO', 'GatewayManualMetadataRequestDTO')
@@ -244,11 +246,12 @@ export const OperationPage = () => {
   ) : <OpenApiUnavailable />
 
   return (
-    <section>
-      <Typography.Title level={2}>{operation.methodIdentity}</Typography.Title>
+    <section style={{ width: '100%' }}>
+      {!embedded && <Typography.Title level={2}>{operation.methodIdentity}</Typography.Title>}
       {!hasOpenApiSource && <OpenApiUnavailable />}
       <Card className="section-row">
         <Descriptions column={2}>
+          {embedded && <Descriptions.Item label="Method Identity">{operation.methodIdentity}</Descriptions.Item>}
           <Descriptions.Item label="Operation Key">{operation.operationKey}</Descriptions.Item>
           <Descriptions.Item label="Protocol"><Tag>{operation.protocol}</Tag></Descriptions.Item>
           <Descriptions.Item label="Source"><Tag>{operation.sourceType}</Tag></Descriptions.Item>

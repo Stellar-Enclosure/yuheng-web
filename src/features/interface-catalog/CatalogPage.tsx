@@ -1,3 +1,4 @@
+import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -78,6 +79,7 @@ export const toTree = (
 }
 
 export const CatalogPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const { applicationId: routeApplicationId } = useParams()
   const [searchParams, setSearchParams] = useSearchParams()
   const filters = readScopeSearchParams(searchParams, ['bizCode', 'namespace', 'env', 'appCode'])
@@ -163,78 +165,90 @@ export const CatalogPage = () => {
   if (applications.isLoading) return <LoadingBlock />
   if (applications.error) return <QueryFailure error={applications.error} />
   return (
-    <section>
-      <Space className="page-title">
-        <Typography.Title level={2}>接口目录</Typography.Title>
-        <Button disabled={!canWrite || !selected} onClick={() => setHierarchyOpen(true)}>
-          新建业务域 / 实体域 / 接口组
-        </Button>
-        <Button
-          type="primary"
-          disabled={!canWrite || groups.length === 0}
-          onClick={() => setOperationOpen(true)}
-        >
-          新建 Operation
-        </Button>
-      </Space>
-      <Card>
-        <Space wrap>
-          <GatewayScopeFilter
-            fields={['bizCode', 'namespace', 'env', 'appCode']}
-            value={filters}
-            onChange={(value) => setSearchParams(
-              writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
-            )}
-          />
-          <Select
-            aria-label="应用"
-            style={{ width: 260 }}
-            value={selected}
-            placeholder="选择应用"
-            options={(applications.data ?? []).map((application) => ({
-              value: application.id,
-              label: `${application.bizCode} / ${application.applicationCode} / ${application.env} / ${application.namespace} · ${application.displayName}`,
-            }))}
-            onChange={setApplicationId}
-          />
-          {selected && applications.data?.find((application) => application.id === selected) && (
-            <Typography.Text type="secondary">
-              Scope：{(() => {
-                const item = applications.data!.find((application) => application.id === selected)!
-                return `${item.bizCode} / ${item.applicationCode} / ${item.env} / ${item.namespace}`
-              })()}
-            </Typography.Text>
-          )}
-          <Input.Search
-            aria-label="接口搜索"
-            allowClear
-            placeholder="名称 / Code / Method / Path / RPC Method"
-            onSearch={setSearch}
-            onChange={(event) => setSearch(event.target.value)}
-            style={{ width: 380 }}
-          />
-          <Select
-            aria-label="来源过滤"
-            style={{ width: 180 }}
-            value={sourceType}
-            options={sourceOptions}
-            onChange={(value: 'ALL' | GatewayOpenApiSourceType) => setSourceType(value)}
-          />
+    <section style={{ width: '100%' }}>
+      {!embedded && (
+        <Space className="page-title">
+          <Typography.Title level={2}>接口目录</Typography.Title>
         </Space>
-      </Card>
-      <Row gutter={16} className="section-row">
-        <Col span={24}>
-          <Card title="Application → Business Domain → Entity Domain → Interface Group → Operation">
-            {catalog.isLoading ? <LoadingBlock /> : catalog.error ? (
-              <QueryFailure error={catalog.error} />
-            ) : tree.length ? (
-              <Tree showLine virtual height={560} treeData={tree} defaultExpandAll />
-            ) : (
-              <EmptyBlock description="当前作用域没有接口定义" />
+      )}
+      <WorkspaceList
+        ariaLabel="接口目录"
+        filters={(
+          <Space wrap>
+            <GatewayScopeFilter
+              fields={['bizCode', 'namespace', 'env', 'appCode']}
+              value={filters}
+              onChange={(value) => setSearchParams(
+                writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
+              )}
+            />
+            <Select
+              aria-label="应用"
+              style={{ width: 260 }}
+              value={selected}
+              placeholder="选择应用"
+              options={(applications.data ?? []).map((application) => ({
+                value: application.id,
+                label: `${application.bizCode} / ${application.applicationCode} / ${application.env} / ${application.namespace} · ${application.displayName}`,
+              }))}
+              onChange={setApplicationId}
+            />
+            {selected && applications.data?.find((application) => application.id === selected) && (
+              <Typography.Text type="secondary">
+                Scope：{(() => {
+                  const item = applications.data!.find((application) => application.id === selected)!
+                  return `${item.bizCode} / ${item.applicationCode} / ${item.env} / ${item.namespace}`
+                })()}
+              </Typography.Text>
             )}
-          </Card>
-        </Col>
-      </Row>
+            <Input.Search
+              aria-label="接口搜索"
+              allowClear
+              placeholder="名称 / Code / Method / Path / RPC Method"
+              onSearch={setSearch}
+              onChange={(event) => setSearch(event.target.value)}
+              style={{ width: 380 }}
+            />
+            <Select
+              aria-label="来源过滤"
+              style={{ width: 180 }}
+              value={sourceType}
+              options={sourceOptions}
+              onChange={(value: 'ALL' | GatewayOpenApiSourceType) => setSourceType(value)}
+            />
+          </Space>
+        )}
+        toolbar={(
+          <Space wrap>
+            <Button disabled={!canWrite || !selected} onClick={() => setHierarchyOpen(true)}>
+              新建业务域 / 实体域 / 接口组
+            </Button>
+            <Button
+              type="primary"
+              disabled={!canWrite || groups.length === 0}
+              onClick={() => setOperationOpen(true)}
+            >
+              新建 Operation
+            </Button>
+          </Space>
+        )}
+        pageState={{ loading: false, error: undefined, empty: false }}
+        table={(
+          <Row gutter={16}>
+            <Col span={24}>
+              <Card title="Application → Business Domain → Entity Domain → Interface Group → Operation">
+                {catalog.isLoading ? <LoadingBlock /> : catalog.error ? (
+                  <QueryFailure error={catalog.error} />
+                ) : tree.length ? (
+                  <Tree showLine virtual height={560} treeData={tree} defaultExpandAll />
+                ) : (
+                  <EmptyBlock description="当前作用域没有接口定义" />
+                )}
+              </Card>
+            </Col>
+          </Row>
+        )}
+      />
       <Modal
         title="新建三级目录"
         open={hierarchyOpen}

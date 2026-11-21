@@ -1,3 +1,4 @@
+import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Form, Input, Modal, Space, Steps, Table, Typography, message } from 'antd'
@@ -13,6 +14,7 @@ import { StatusTag } from '../../components/StatusTag'
 import { releaseOutcome } from './releaseState'
 
 export const ReleasesPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const { groupId = '' } = useParams()
   const queryClient = useQueryClient()
   const canPublishFieldsWritable = useWritableFields('GatewayReleaseCreateRequestDTO')
@@ -54,32 +56,43 @@ export const ReleasesPage = () => {
   if (draft.error || releases.error) return <QueryFailure error={draft.error ?? releases.error} />
   const valid = validation.data?.valid === true
   return (
-    <section>
-      <Space className="page-title" align="center">
-        <Typography.Title level={2}>发布工作台</Typography.Title>
-        <Button type="primary" disabled={!canPublish} onClick={() => setOpen(true)}>
-          校验并发布
-        </Button>
-      </Space>
-      <Table<GatewayRelease>
-        rowKey="id"
-        dataSource={releases.data ?? []}
-        scroll={{ x: 1000 }}
-        columns={[
-          { title: 'Release ID', render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>{row.id}</Link> },
-          { title: 'Draft Revision', dataIndex: 'draftRevision' },
-          { title: '发布状态', render: (_, row) => {
-            const outcome = releaseOutcome(row)
-            return outcome === 'HISTORICAL' ? '历史发布'
-              : <StatusTag status={row.status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : row.status} partialApplied={row.partialApplied} />
-          } },
-          { title: 'URL 观测', render: (_, row) => (row.exposureOutcomes?.length ?? 0) > 0
-            ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
-            : '—' },
-          { title: 'Change ID', dataIndex: 'changeId' },
-          { title: '变更原因', dataIndex: 'changeReason' },
-          { title: '创建时间', dataIndex: 'createdAt' },
-        ]}
+    <section style={{ width: '100%' }}>
+      {!embedded && (
+        <Space className="page-title" align="center">
+          <Typography.Title level={2}>发布工作台</Typography.Title>
+        </Space>
+      )}
+      <WorkspaceList
+        ariaLabel="发布工作台"
+        toolbar={(
+          <Button type="primary" disabled={!canPublish} onClick={() => setOpen(true)}>
+            校验并发布
+          </Button>
+        )}
+        pageState={{ loading: false, error: undefined, empty: false }}
+        table={(
+          <Table<GatewayRelease>
+            rowKey="id"
+            dataSource={releases.data ?? []}
+            scroll={{ x: 1000 }}
+            pagination={false}
+            columns={[
+              { title: 'Release ID', render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>{row.id}</Link> },
+              { title: 'Draft Revision', dataIndex: 'draftRevision' },
+              { title: '发布状态', render: (_, row) => {
+                const outcome = releaseOutcome(row)
+                return outcome === 'HISTORICAL' ? '历史发布'
+                  : <StatusTag status={row.status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : row.status} partialApplied={row.partialApplied} />
+              } },
+              { title: 'URL 观测', render: (_, row) => (row.exposureOutcomes?.length ?? 0) > 0
+                ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
+                : '—' },
+              { title: 'Change ID', dataIndex: 'changeId' },
+              { title: '变更原因', dataIndex: 'changeReason' },
+              { title: '创建时间', dataIndex: 'createdAt' },
+            ]}
+          />
+        )}
       />
       <Modal
         title="发布确认"

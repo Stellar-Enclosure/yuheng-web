@@ -1,13 +1,68 @@
-import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen } from '@testing-library/react'
-import { createElement } from 'react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { createElement, type ReactElement, type ReactNode } from 'react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  EmbeddedWorkbench,
   validatePageDescriptor,
   validateRelativeRoutePath,
   type WorkbenchHost,
   type WorkbenchPort,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { gatewayApi } from '../api/gatewayApi'
+
+const mockAuthState = vi.hoisted(() => ({
+  authorization: null as unknown,
+  login: vi.fn(),
+  logout: vi.fn(),
+  refreshAuthorization: vi.fn(),
+}))
+
+vi.mock('../auth/AuthContext', () => ({
+  AuthProvider: ({ children }: { children: ReactNode }) => children,
+  useAuth: () => ({
+    workspace: 'yuheng',
+    loading: false,
+    authorization: mockAuthState.authorization,
+    error: undefined,
+    login: mockAuthState.login,
+    logout: mockAuthState.logout,
+    refreshAuthorization: mockAuthState.refreshAuthorization,
+  }),
+  useMcpRuntimeGrant: () => ({
+    authorized: false,
+    pending: false,
+    error: undefined,
+    epoch: 0,
+    authorize: vi.fn(),
+    clear: vi.fn(),
+  }),
+  useTianshuCatalogGrant: () => ({
+    authorized: false,
+    pending: false,
+    error: undefined,
+    epoch: 0,
+    authorize: vi.fn(),
+    clear: vi.fn(),
+  }),
+}))
+
+vi.mock('../permissions/FieldCatalog', () => ({
+  FieldCatalogProvider: ({ children }: { children: ReactNode }) => children,
+  useWritableFields: () => true,
+}))
+
+import { GatewayGroupsPage } from '../features/gateway-groups/GatewayGroupsPage'
+import { GatewayGroupDetailPage } from '../features/gateway-groups/GatewayGroupDetailPage'
+import { DashboardPage } from '../features/dashboard/DashboardPage'
+import { DraftPage } from '../features/draft/DraftPage'
+import { ReleasesPage } from '../features/releases/ReleasesPage'
+import { ReleaseDetailPage } from '../features/releases/ReleaseDetailPage'
+import { CatalogPage } from '../features/interface-catalog/CatalogPage'
+import { OperationPage } from '../features/interface-catalog/OperationPage'
+import { ApplicationsPage } from '../features/applications/ApplicationsPage'
+import { OpenApiSyncPage } from '../features/openapi/OpenApiSyncPage'
 import {
   allowsSnapshotRequirement,
   snapshotContext,
@@ -173,18 +228,7 @@ describe('yuhengWorkbenchRoutes', () => {
     ;(window as { $wujie?: unknown }).$wujie = { props: { embedded: true, workbenchHost: host } }
 
     const authMock = authorizationFixture('yuheng', ['yuheng:read'])
-    vi.doMock('../auth/AuthContext', () => ({
-      AuthProvider: ({ children }: { children: React.ReactNode }) => children,
-      useAuth: () => ({
-        workspace: 'yuheng',
-        loading: false,
-        authorization: authMock,
-        error: undefined,
-        login: vi.fn(),
-        logout: vi.fn(),
-        refreshAuthorization: vi.fn(),
-      }),
-    }))
+    mockAuthState.authorization = authMock
 
     const { App } = await import('../app/App')
     render(createElement(App))
@@ -213,5 +257,185 @@ describe('yuhengWorkbenchRoutes', () => {
     })
     expect(notFound).toEqual({ ok: false, code: 'NOT_FOUND' })
     expect(QueryClientProvider).toBeDefined()
+  })
+})
+
+describe('yuheng gateway, catalog, and release workbench views', () => {
+  beforeEach(() => {
+    mockAuthState.authorization = authorizationFixture('yuheng', [
+      'yuheng:read',
+      'yuheng:groups:write',
+      'yuheng:drafts:write',
+      'yuheng:releases:write',
+      'yuheng:catalog:write',
+      'yuheng:applications:write',
+      'yuheng:credentials:write',
+      'yuheng:exposures:write',
+      'yuheng:exposures:reopen',
+    ])
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
+      matches: true,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const renderInYuhengWorkbench = (path: string, routePattern: string, element: ReactElement) => {
+    const capturedPorts: WorkbenchPort[] = []
+    const host: WorkbenchHost = {
+      attach: (port) => {
+        capturedPorts.push(port)
+        return { ok: true }
+      },
+      reportCatalog: () => ({ ok: true }),
+      requestNavigation: () => ({ ok: true }),
+    }
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const result = render(
+      createElement(
+        QueryClientProvider,
+        { client: queryClient },
+        createElement(
+          MemoryRouter,
+          { initialEntries: [path] },
+          createElement(EmbeddedWorkbench, {
+            host,
+            status: 'ready',
+            pages: [],
+            onPresent: async () => ({ ok: true as const }),
+            children: createElement(Routes, null, createElement(Route, { path: routePattern, element })),
+          }),
+        ),
+      ),
+    )
+    return { ...result, port: () => capturedPorts[0] }
+  }
+
+  it('renders Step 12 list pages inside WorkspaceList without standalone h2 titles when embedded', async () => {
+    vi.spyOn(gatewayApi, 'groups').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'draft').mockResolvedValue({ revision: 1, status: 'EDITABLE', routes: [], policies: [] } as never)
+    vi.spyOn(gatewayApi, 'releases').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'applications').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'openapiSyncStates').mockResolvedValue([])
+
+    const listCases = [
+      { path: '/yuheng-groups', pattern: '/yuheng-groups', element: createElement(GatewayGroupsPage) },
+      { path: '/yuheng-groups/grp-1/releases', pattern: '/yuheng-groups/:groupId/releases', element: createElement(ReleasesPage) },
+      { path: '/interface-catalog', pattern: '/interface-catalog', element: createElement(CatalogPage) },
+      { path: '/applications', pattern: '/applications', element: createElement(ApplicationsPage) },
+      { path: '/openapi-sync', pattern: '/openapi-sync', element: createElement(OpenApiSyncPage) },
+    ]
+    for (const item of listCases) {
+      const { container } = renderInYuhengWorkbench(item.path, item.pattern, item.element)
+      await waitFor(() => expect(container.querySelector('[data-region="table"]')).toBeInTheDocument())
+      expect(container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('omits standalone h2 titles on DashboardPage, GatewayGroupDetailPage, ReleaseDetailPage, and OperationPage when embedded', async () => {
+    vi.spyOn(gatewayApi, 'groups').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'group').mockResolvedValue({
+      id: 'grp-1',
+      gatewayGroupCode: 'orders',
+      displayName: 'Orders Group',
+      env: 'prod',
+      namespace: 'retail',
+      enabled: true,
+      revision: 3,
+    } as never)
+    vi.spyOn(gatewayApi, 'releases').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'release').mockResolvedValue({
+      id: 'rel-1',
+      status: 'SUCCESS',
+      draftRevision: 2,
+      changeReason: 'release test',
+      structuredDiff: { exposureCount: 0 },
+      exposureOutcomes: [],
+      clusterTargets: [],
+    } as never)
+    vi.spyOn(gatewayApi, 'operation').mockResolvedValue({
+      operation: {
+        id: 'op-1',
+        operationKey: 'orders.get',
+        methodIdentity: 'GET /orders',
+        protocol: 'HTTP',
+        sourceType: 'MANUAL',
+        externalAccessible: true,
+        lifecycleStatus: 'ACTIVE',
+        revision: 1,
+        currentDefinitionId: 'def-1',
+      },
+      definitions: [{
+        id: 'def-1',
+        summary: 'Get order',
+        tags: [],
+        requestSchema: {},
+        responseSchema: {},
+        errorSchema: [],
+        attributes: {},
+        externalAccessible: true,
+      }],
+    } as never)
+
+    const detailCases = [
+      { path: '/dashboard', pattern: '/dashboard', element: createElement(DashboardPage) },
+      { path: '/yuheng-groups/grp-1/overview', pattern: '/yuheng-groups/:groupId/overview', element: createElement(GatewayGroupDetailPage) },
+      { path: '/yuheng-groups/grp-1/releases/rel-1', pattern: '/yuheng-groups/:groupId/releases/:releaseId', element: createElement(ReleaseDetailPage) },
+      { path: '/operations/op-1', pattern: '/operations/:operationId', element: createElement(OperationPage) },
+    ]
+    for (const item of detailCases) {
+      const { container } = renderInYuhengWorkbench(item.path, item.pattern, item.element)
+      await waitFor(() => expect(container.querySelector('section, table, .ant-card')).toBeInTheDocument())
+      expect(container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+      cleanup()
+    }
+  })
+
+  it('tracks leave guard on embedded DraftPage across group/variant routes', async () => {
+    vi.spyOn(gatewayApi, 'draft').mockResolvedValue({
+      revision: 4,
+      status: 'EDITABLE',
+      routes: [],
+      policies: [],
+    } as never)
+    vi.spyOn(gatewayApi, 'draftDiff').mockResolvedValue({ revision: 4, exposureIssues: [] } as never)
+
+    const { container, port } = renderInYuhengWorkbench(
+      '/yuheng-groups/grp-9/draft/policies',
+      '/yuheng-groups/:groupId/draft/policies',
+      createElement(DraftPage),
+    )
+    await port()?.present({
+      mode: 'show',
+      navigationId: 1,
+      tabKey: '["yuheng","yuheng.page.yuheng.groups.groupId.draft.policies","grp-9"]',
+      target: { path: '/yuheng-groups/grp-9/draft/policies', search: '' },
+      signal: new AbortController().signal,
+    })
+    await waitFor(() => expect(screen.getByRole('button', { name: '新增应用策略' })).toBeInTheDocument())
+    expect(container.querySelector('h2.ant-typography')).not.toBeInTheDocument()
+
+    const cleanCheck = port()!.checkLeave({
+      reason: 'close',
+      tabKey: '["yuheng","yuheng.page.yuheng.groups.groupId.draft.policies","grp-9"]',
+    })
+    expect(cleanCheck).toEqual(expect.objectContaining({ ok: true, dirty: false }))
+
+    fireEvent.click(screen.getByRole('button', { name: '新增应用策略' }))
+    const dirtyCheck = port()!.checkLeave({
+      reason: 'close',
+      tabKey: '["yuheng","yuheng.page.yuheng.groups.groupId.draft.policies","grp-9"]',
+    })
+    expect(dirtyCheck).toEqual(expect.objectContaining({ ok: true, dirty: true }))
   })
 })

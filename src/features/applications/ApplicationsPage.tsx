@@ -1,3 +1,4 @@
+import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -80,6 +81,7 @@ const OpenApiStatusTag = ({ status }: { status: string }) => {
 }
 
 export const ApplicationsPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
   const filters = readScopeSearchParams(searchParams, ['bizCode', 'namespace', 'env', 'appCode'])
   const bindings = useGatewayScopeBindings()
@@ -251,85 +253,99 @@ export const ApplicationsPage = () => {
     )
   }
   return (
-    <section>
-      <Space className="page-title" align="center">
-        <Typography.Title level={2}>Application / Credential</Typography.Title>
-        <Button
-          type="primary"
-          disabled={!canWrite}
-          onClick={() => {
-            save.reset()
-            setEditing({} as Application)
-            form.resetFields()
-          }}
-        >
-          新建 Application
-        </Button>
-      </Space>
-      <GatewayScopeFilter
-        fields={['bizCode', 'namespace', 'env', 'appCode']}
-        value={filters}
-        onChange={(value) => setSearchParams(
-          writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
+    <section style={{ width: '100%' }}>
+      {!embedded && (
+        <Space className="page-title" align="center">
+          <Typography.Title level={2}>Application / Credential</Typography.Title>
+        </Space>
+      )}
+      <WorkspaceList
+        ariaLabel="Application / Credential"
+        filters={(
+          <GatewayScopeFilter
+            fields={['bizCode', 'namespace', 'env', 'appCode']}
+            value={filters}
+            onChange={(value) => setSearchParams(
+              writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
+            )}
+          />
+        )}
+        toolbar={(
+          <Button
+            type="primary"
+            disabled={!canWrite}
+            onClick={() => {
+              save.reset()
+              setEditing({} as Application)
+              form.resetFields()
+            }}
+          >
+            新建 Application
+          </Button>
+        )}
+        pageState={{ loading: false, error: undefined, empty: false }}
+        table={(
+          <>
+            <Table<Application>
+              rowKey="id"
+              dataSource={applications.data}
+              expandable={{
+                rowExpandable: (application) => openApiStates(application).length > 0,
+                expandedRowRender: openApiDetail,
+                expandIcon: ({ expanded, onExpand, record }) => openApiStates(record).length > 0
+                  ? (
+                    <Button
+                      type="link"
+                      size="small"
+                      aria-label={`${expanded ? '收起' : '展开'} OpenAPI Groups ${record.displayName}`}
+                      onClick={(event) => onExpand(record, event)}
+                    >
+                      {expanded ? '收起 Groups' : '查看 Groups'}
+                    </Button>
+                  )
+                  : null,
+              }}
+              columns={[
+                { title: 'Biz', dataIndex: 'bizCode' },
+                { title: 'Code', dataIndex: 'applicationCode' },
+                { title: '名称', dataIndex: 'displayName' },
+                { title: 'Env', dataIndex: 'env' },
+                { title: 'Namespace', dataIndex: 'namespace' },
+                { title: 'OpenAPI 状态', key: 'openapi', render: (_, row) => openApiSummary(row) },
+                { title: 'Revision', dataIndex: 'revision' },
+                {
+                  title: '操作',
+                  render: (_, row) => (
+                    <Space>
+                      <Button onClick={() => setDetailApplicationId(row.id)}>详情</Button>
+                      <Button onClick={() => setApplication(row)}>Credential</Button>
+                      <Button
+                        disabled={!canWrite}
+                        onClick={() => {
+                          setEditing(row)
+                          form.setFieldsValue(row)
+                        }}
+                      >
+                        编辑
+                      </Button>
+                    </Space>
+                  ),
+                },
+              ]}
+            />
+            {openapiSync.error && (
+              <Alert
+                className="section-row"
+                type="warning"
+                showIcon
+                title="OpenAPI 同步状态暂不可用"
+                description={<QueryFailure error={openapiSync.error} />}
+                action={<Button onClick={() => void openapiSync.refetch()}>重试</Button>}
+              />
+            )}
+          </>
         )}
       />
-      <Table<Application>
-        rowKey="id"
-        dataSource={applications.data}
-        expandable={{
-          rowExpandable: (application) => openApiStates(application).length > 0,
-          expandedRowRender: openApiDetail,
-          expandIcon: ({ expanded, onExpand, record }) => openApiStates(record).length > 0
-            ? (
-              <Button
-                type="link"
-                size="small"
-                aria-label={`${expanded ? '收起' : '展开'} OpenAPI Groups ${record.displayName}`}
-                onClick={(event) => onExpand(record, event)}
-              >
-                {expanded ? '收起 Groups' : '查看 Groups'}
-              </Button>
-            )
-            : null,
-        }}
-        columns={[
-          { title: 'Biz', dataIndex: 'bizCode' },
-          { title: 'Code', dataIndex: 'applicationCode' },
-          { title: '名称', dataIndex: 'displayName' },
-          { title: 'Env', dataIndex: 'env' },
-          { title: 'Namespace', dataIndex: 'namespace' },
-          { title: 'OpenAPI 状态', key: 'openapi', render: (_, row) => openApiSummary(row) },
-          { title: 'Revision', dataIndex: 'revision' },
-          {
-            title: '操作',
-            render: (_, row) => (
-              <Space>
-                <Button onClick={() => setDetailApplicationId(row.id)}>详情</Button>
-                <Button onClick={() => setApplication(row)}>Credential</Button>
-                <Button
-                  disabled={!canWrite}
-                  onClick={() => {
-                    setEditing(row)
-                    form.setFieldsValue(row)
-                  }}
-                >
-                  编辑
-                </Button>
-              </Space>
-            ),
-          },
-        ]}
-      />
-      {openapiSync.error && (
-        <Alert
-          className="section-row"
-          type="warning"
-          showIcon
-          title="OpenAPI 同步状态暂不可用"
-          description={<QueryFailure error={openapiSync.error} />}
-          action={<Button onClick={() => void openapiSync.refetch()}>重试</Button>}
-        />
-      )}
       <Modal
         title={editing?.id ? '编辑 Application' : '新建 Application'}
         open={Boolean(editing)}

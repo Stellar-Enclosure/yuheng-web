@@ -1,3 +1,4 @@
+import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Typography, message } from 'antd'
@@ -14,6 +15,7 @@ import { useGatewayScopeBindings } from '../../hooks/useGatewayScopeBindings'
 import { readScopeSearchParams, writeScopeSearchParams } from '../../hooks/scopeSearchParams'
 
 export const GatewayGroupsPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const queryClient = useQueryClient()
@@ -65,68 +67,80 @@ export const GatewayGroupsPage = () => {
   if (query.isLoading) return <LoadingBlock />
   if (query.error) return <QueryFailure error={query.error} retry={() => void query.refetch()} />
   return (
-    <section>
-      <Space className="page-title">
-        <Typography.Title level={2}>Yuheng Group</Typography.Title>
-        <Button
-          type="primary"
-          disabled={!canWrite}
-          onClick={() => {
-            setEditing({} as GatewayGroup)
-            form.resetFields()
-          }}
-        >
-          新建 Yuheng Group
-        </Button>
-      </Space>
-      <GatewayScopeFilter
-        fields={['env', 'namespace']}
-        value={filters}
-        onChange={(value) => setSearchParams(writeScopeSearchParams(searchParams, value, ['env', 'namespace']))}
-      />
-      <Table
-        rowKey="id"
-        dataSource={groups}
-        scroll={{ x: 900 }}
-        columns={[
-          { title: 'Code', dataIndex: 'gatewayGroupCode' },
-          { title: '名称', dataIndex: 'displayName' },
-          { title: 'Env', dataIndex: 'env' },
-          { title: 'Namespace', dataIndex: 'namespace' },
-          {
-            title: '状态',
-            render: (_, record) => <StatusTag status={record.enabled ? 'ACTIVE' : 'DISABLED'} />,
-          },
-          { title: 'Revision', dataIndex: 'revision' },
-          {
-            title: '操作',
-            render: (_, record) => (
-              <Space>
-                <Button type="link" onClick={() => navigate(`/yuheng-groups/${record.id}/overview`)}>
-                  查看
-                </Button>
-                <Button
-                  disabled={!canWrite}
-                  onClick={() => {
-                    setEditing(record)
-                    form.setFieldsValue(record)
-                  }}
-                >
-                  编辑
-                </Button>
-                <Popconfirm
-                  title={record.enabled ? '确认停用 Yuheng Group？' : '确认启用 Yuheng Group？'}
-                  description={record.enabled ? '停用会阻止后续路由发布，请确认影响范围。' : undefined}
-                  onConfirm={() => toggle.mutate(record)}
-                >
-                  <Button danger={record.enabled} disabled={!canWrite}>
-                    {record.enabled ? '停用' : '启用'}
-                  </Button>
-                </Popconfirm>
-              </Space>
-            ),
-          },
-        ]}
+    <section style={{ width: '100%' }}>
+      {!embedded && (
+        <Space className="page-title">
+          <Typography.Title level={2}>Yuheng Group</Typography.Title>
+        </Space>
+      )}
+      <WorkspaceList
+        ariaLabel="Yuheng Group"
+        filters={(
+          <GatewayScopeFilter
+            fields={['env', 'namespace']}
+            value={filters}
+            onChange={(value) => setSearchParams(writeScopeSearchParams(searchParams, value, ['env', 'namespace']))}
+          />
+        )}
+        toolbar={(
+          <Button
+            type="primary"
+            disabled={!canWrite}
+            onClick={() => {
+              setEditing({} as GatewayGroup)
+              form.resetFields()
+            }}
+          >
+            新建 Yuheng Group
+          </Button>
+        )}
+        pageState={{ loading: false, error: undefined, empty: false }}
+        table={(
+          <Table
+            rowKey="id"
+            dataSource={groups}
+            scroll={{ x: 900 }}
+            columns={[
+              { title: 'Code', dataIndex: 'gatewayGroupCode' },
+              { title: '名称', dataIndex: 'displayName' },
+              { title: 'Env', dataIndex: 'env' },
+              { title: 'Namespace', dataIndex: 'namespace' },
+              {
+                title: '状态',
+                render: (_, record) => <StatusTag status={record.enabled ? 'ACTIVE' : 'DISABLED'} />,
+              },
+              { title: 'Revision', dataIndex: 'revision' },
+              {
+                title: '操作',
+                render: (_, record) => (
+                  <Space>
+                    <Button type="link" onClick={() => navigate(`/yuheng-groups/${record.id}/overview`)}>
+                      查看
+                    </Button>
+                    <Button
+                      disabled={!canWrite}
+                      onClick={() => {
+                        setEditing(record)
+                        form.setFieldsValue(record)
+                      }}
+                    >
+                      编辑
+                    </Button>
+                    <Popconfirm
+                      title={record.enabled ? '确认停用 Yuheng Group？' : '确认启用 Yuheng Group？'}
+                      description={record.enabled ? '停用会阻止后续路由发布，请确认影响范围。' : undefined}
+                      onConfirm={() => toggle.mutate(record)}
+                    >
+                      <Button danger={record.enabled} disabled={!canWrite}>
+                        {record.enabled ? '停用' : '启用'}
+                      </Button>
+                    </Popconfirm>
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        )}
       />
       <Modal
         title={editing?.id ? '编辑 Yuheng Group' : '新建 Yuheng Group'}

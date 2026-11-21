@@ -1,3 +1,4 @@
+import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useQuery} from '@tanstack/react-query'
 import {Alert, Button, Card, Descriptions, Drawer, Space, Table, Tag, Typography} from 'antd'
 import {useState} from 'react'
@@ -19,6 +20,7 @@ const statusColor = (status: string): string => {
 }
 
 export const OpenApiSyncPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
   const [snapshotId, setSnapshotId] = useState<string | null>(null)
   const scope = readScopeSearchParams(searchParams, ['bizCode', 'namespace', 'env', 'appCode'])
@@ -37,61 +39,75 @@ export const OpenApiSyncPage = () => {
   }
 
   return (
-    <section>
-      <Typography.Title level={2}>OpenAPI 同步</Typography.Title>
-      <Typography.Paragraph type="secondary">
-        查看各应用构建、OpenAPI Group 与快照的一致性；状态异常时保留最后一次错误和重试时间，文档仅通过受控快照接口查看。
-      </Typography.Paragraph>
-      <GatewayScopeFilter
-        fields={['bizCode', 'namespace', 'env', 'appCode']}
-        value={scope}
-        onChange={updateScope}
-      />
-      <Card className="section-row" title="同步状态">
-        {states.isLoading ? <LoadingBlock />
-          : states.error ? <QueryFailure error={states.error} retry={() => void states.refetch()} />
-            : states.data?.length ? (
-              <Table<GatewayOpenApiSyncState>
-                rowKey="id"
-                dataSource={states.data}
-                scroll={{x: 1200}}
-                pagination={{pageSize: 20, showSizeChanger: true}}
-                columns={[
-                  {title: 'Application', dataIndex: 'applicationId'},
-                  {title: 'Build', dataIndex: 'buildId'},
-                  {title: 'Artifact', dataIndex: 'artifactVersion'},
-                  {title: 'OpenAPI Group', dataIndex: 'openapiGroup'},
-                  {title: 'Source', dataIndex: 'sourceType'},
-                  {title: '状态', dataIndex: 'status', render: (value: string) => <Tag color={statusColor(value)}>{value}</Tag>},
-                  {title: 'Operations', dataIndex: 'operationCount', render: (value: number | null) => value ?? '—'},
-                  {title: 'Schemas', dataIndex: 'schemaCount', render: (value: number | null) => value ?? '—'},
-                  {title: '最后成功', dataIndex: 'lastSuccessAt', render: (value: string | null) => value ?? '—'},
-                  {title: '下次重试', dataIndex: 'nextRetryAt', render: (value: string | null) => value ?? '—'},
-                  {
-                    title: '最近错误',
-                    render: (_value: unknown, state: GatewayOpenApiSyncState) => state.lastErrorCode
-                      ? <Typography.Text title={state.lastErrorMessage ?? undefined}>{state.lastErrorCode}</Typography.Text>
-                      : '—',
-                  },
-                  {
-                    title: '快照',
-                    render: (_value: unknown, state: GatewayOpenApiSyncState) => state.snapshotId
-                      ? <Button size="small" onClick={() => setSnapshotId(state.snapshotId)}>查看文档</Button>
-                      : <Typography.Text type="secondary">未生成</Typography.Text>,
-                  },
-                ]}
-              />
-            ) : <EmptyBlock description="当前 Scope 没有 OpenAPI 同步记录" />}
-      </Card>
-      {states.data?.some((state) => failedStates.has(state.status)) && (
-        <Alert
-          className="section-row"
-          type="warning"
-          showIcon
-          title="存在同步失败记录"
-          description="请结合错误码、构建号和快照状态处理，不要将未完成的 Group 发布为聚合 Definition Set。"
-        />
+    <section style={{ width: '100%' }}>
+      {!embedded && (
+        <>
+          <Typography.Title level={2}>OpenAPI 同步</Typography.Title>
+          <Typography.Paragraph type="secondary">
+            查看各应用构建、OpenAPI Group 与快照的一致性；状态异常时保留最后一次错误和重试时间，文档仅通过受控快照接口查看。
+          </Typography.Paragraph>
+        </>
       )}
+      <WorkspaceList
+        ariaLabel="OpenAPI 同步"
+        filters={(
+          <GatewayScopeFilter
+            fields={['bizCode', 'namespace', 'env', 'appCode']}
+            value={scope}
+            onChange={updateScope}
+          />
+        )}
+        pageState={{ loading: false, error: undefined, empty: false }}
+        table={(
+          <>
+            <Card title="同步状态">
+              {states.isLoading ? <LoadingBlock />
+                : states.error ? <QueryFailure error={states.error} retry={() => void states.refetch()} />
+                  : states.data?.length ? (
+                    <Table<GatewayOpenApiSyncState>
+                      rowKey="id"
+                      dataSource={states.data}
+                      scroll={{x: 1200}}
+                      pagination={{pageSize: 20, showSizeChanger: true}}
+                      columns={[
+                        {title: 'Application', dataIndex: 'applicationId'},
+                        {title: 'Build', dataIndex: 'buildId'},
+                        {title: 'Artifact', dataIndex: 'artifactVersion'},
+                        {title: 'OpenAPI Group', dataIndex: 'openapiGroup'},
+                        {title: 'Source', dataIndex: 'sourceType'},
+                        {title: '状态', dataIndex: 'status', render: (value: string) => <Tag color={statusColor(value)}>{value}</Tag>},
+                        {title: 'Operations', dataIndex: 'operationCount', render: (value: number | null) => value ?? '—'},
+                        {title: 'Schemas', dataIndex: 'schemaCount', render: (value: number | null) => value ?? '—'},
+                        {title: '最后成功', dataIndex: 'lastSuccessAt', render: (value: string | null) => value ?? '—'},
+                        {title: '下次重试', dataIndex: 'nextRetryAt', render: (value: string | null) => value ?? '—'},
+                        {
+                          title: '最近错误',
+                          render: (_value: unknown, state: GatewayOpenApiSyncState) => state.lastErrorCode
+                            ? <Typography.Text title={state.lastErrorMessage ?? undefined}>{state.lastErrorCode}</Typography.Text>
+                            : '—',
+                        },
+                        {
+                          title: '快照',
+                          render: (_value: unknown, state: GatewayOpenApiSyncState) => state.snapshotId
+                            ? <Button size="small" onClick={() => setSnapshotId(state.snapshotId)}>查看文档</Button>
+                            : <Typography.Text type="secondary">未生成</Typography.Text>,
+                        },
+                      ]}
+                    />
+                  ) : <EmptyBlock description="当前 Scope 没有 OpenAPI 同步记录" />}
+            </Card>
+            {states.data?.some((state) => failedStates.has(state.status)) && (
+              <Alert
+                className="section-row"
+                type="warning"
+                showIcon
+                title="存在同步失败记录"
+                description="请结合错误码、构建号和快照状态处理，不要将未完成的 Group 发布为聚合 Definition Set。"
+              />
+            )}
+          </>
+        )}
+      />
       <Drawer
         title={document.data ? `OpenAPI 快照 · ${document.data.snapshotId}` : 'OpenAPI 快照文档'}
         open={snapshotId !== null}

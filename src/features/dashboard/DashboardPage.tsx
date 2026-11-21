@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
 import { Table, Typography } from 'antd'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -8,14 +9,15 @@ import { QueryFailure } from '../../components/QueryState'
 import { readScopeSearchParams, writeScopeSearchParams } from '../../hooks/scopeSearchParams'
 
 export const DashboardPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
   const filter = readScopeSearchParams(searchParams, ['namespace', 'env'])
   const query = useQuery({queryKey: ['yuheng-groups'], queryFn: ({signal}) => gatewayApi.groups(signal)})
   const groups = query.data?.filter(group => (!filter.namespace || group.namespace === filter.namespace)
     && (!filter.env || group.env === filter.env))
   const groupPath = (group: GatewayGroup) => `/yuheng-groups/${encodeURIComponent(group.id)}`
-  return <section>
-    <Typography.Title level={2}>接入总览</Typography.Title>
+  return <section style={{ width: '100%' }}>
+    {!embedded && <Typography.Title level={2}>接入总览</Typography.Title>}
     <GatewayScopeFilter fields={['namespace', 'env']} value={filter}
       onChange={value => setSearchParams(writeScopeSearchParams(searchParams, value, ['namespace', 'env']))} />
     {query.error ? <QueryFailure error={query.error} retry={() => void query.refetch()} /> :

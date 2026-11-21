@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Card, Descriptions, Space, Typography } from 'antd'
 import { Link, useParams } from 'react-router-dom'
@@ -6,6 +7,7 @@ import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { hasNativeRelease, releaseOutcome } from '../releases/releaseState'
 
 export const GatewayGroupDetailPage = () => {
+  const { embedded } = useEmbeddedWorkbench()
   const { groupId = '' } = useParams()
   const base = `/yuheng-groups/${encodeURIComponent(groupId)}`
   const group = useQuery({
@@ -26,11 +28,12 @@ export const GatewayGroupDetailPage = () => {
     : outcome === 'SUCCESS' ? '发布目标已取得对应集群证据'
     : outcome === 'DANGER' ? '发布未收敛，请查看状态与原因'
     : '尚待当前集群证据'
-  return <section>
-    <Typography.Title level={2}>{group.data.displayName}</Typography.Title>
+  return <section style={{ width: '100%' }}>
+    {!embedded && <Typography.Title level={2}>{group.data.displayName}</Typography.Title>}
     <Space direction="vertical" size="large" className="full-width">
       <Card title="分组配置">
         <Descriptions column={2}>
+          <Descriptions.Item label="名称">{group.data.displayName}</Descriptions.Item>
           <Descriptions.Item label="Code">{group.data.gatewayGroupCode}</Descriptions.Item>
           <Descriptions.Item label="作用域">{group.data.env} / {group.data.namespace}</Descriptions.Item>
           <Descriptions.Item label="草稿启用状态">{group.data.enabled ? '启用草稿' : '停用草稿'}</Descriptions.Item>

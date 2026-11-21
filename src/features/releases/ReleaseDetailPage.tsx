@@ -1,3 +1,4 @@
+import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Drawer, Input, Modal, Space, Table, Tabs, Typography, message } from 'antd'
@@ -14,6 +15,7 @@ import { ExposureStatePanel } from '../exposures/ExposureStatePanel'
 import { hasNativeRelease, releaseOutcome, shouldPollRelease } from './releaseState'
 
 export const ReleaseDetailPage = () => {
+  const { embedded, active } = useEmbeddedWorkbench()
   const { groupId = '', releaseId = '' } = useParams()
   const queryClient = useQueryClient()
   const canPublish = useCapability('yuheng.button.ReleaseDetailPage.canPublish')
@@ -39,7 +41,7 @@ export const ReleaseDetailPage = () => {
     enabled: Boolean(releaseId),
     refetchOnWindowFocus: 'always',
     refetchInterval: (query) =>
-      shouldPollRelease(query.state.data, visible) ? 2_000 : false,
+      shouldPollRelease(query.state.data, visible && active) ? 2_000 : false,
   })
   const draft = useQuery({
     queryKey: ['draft', groupId],
@@ -95,8 +97,8 @@ export const ReleaseDetailPage = () => {
           ? 'Release 状态未知，不能视为成功。'
           : undefined
   return (
-    <section>
-      <Typography.Title level={2}>Release {release.data.id}</Typography.Title>
+    <section style={{ width: '100%' }}>
+      {!embedded && <Typography.Title level={2}>Release {release.data.id}</Typography.Title>}
       {recoveryMessage && (
         <Alert
           type="error"
@@ -114,6 +116,7 @@ export const ReleaseDetailPage = () => {
       )}
       <Card className="section-row">
         <Descriptions column={2}>
+          <Descriptions.Item label="Release ID">{release.data.id}</Descriptions.Item>
           <Descriptions.Item label="当前发布证据"><StatusTag status={outcome === 'HISTORICAL' ? 'UNKNOWN' :
             status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : status} partialApplied={release.data.partialApplied} /></Descriptions.Item>
           {!native && <Descriptions.Item label="历史发布状态">{release.data.status}</Descriptions.Item>}
