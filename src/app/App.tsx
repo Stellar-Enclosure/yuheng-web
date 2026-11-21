@@ -1,10 +1,20 @@
+import {
+  EmbeddedWorkbench,
+  useEmbeddedWorkbench,
+  type AppCatalogStatus,
+  type BridgeResult,
+  type Presentation,
+  type RouteTarget,
+  type WorkbenchHost,
+} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {usePermission} from '@stellar-enclosure/stellar-enclosure-web-shared/react-permissions'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {ConfigProvider, Result} from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import {lazy, Suspense, type ReactNode} from 'react'
-import {createBrowserRouter, Navigate, Outlet, RouterProvider} from 'react-router-dom'
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {createBrowserRouter, createMemoryRouter, Navigate, Outlet, RouterProvider} from 'react-router-dom'
 import {CapabilityProvider, type Capability} from './capabilities'
-import {AuthProvider} from '../auth/AuthContext'
+import {AuthProvider, useAuth} from '../auth/AuthContext'
 import {FieldCatalogProvider} from '../permissions/FieldCatalog'
 import {LoginPage} from '../auth/LoginPage'
 import {LOGIN_CALLBACK, POPUP_CALLBACK, STANDALONE_LOGIN} from '../auth/authTransport'
@@ -12,6 +22,11 @@ import {OAuthCallbackPage, StandaloneAuthorizationPage} from '../auth/OAuthCallb
 import {RequireAuth, RequireCapability} from '../auth/RouteGuards'
 import {LoadingBlock} from '../components/QueryState'
 import {AdminLayout} from '../layouts/AdminLayout'
+import {
+  buildYuhengCatalogPages,
+  canAccessYuhengRoute,
+  matchYuhengRoute,
+} from '../workbench/routes'
 
 const configuredBase: string = import.meta.env.VITE_BASE_PATH ?? '/'
 if (!configuredBase.startsWith('/') || configuredBase.startsWith('//')
@@ -111,39 +126,155 @@ const WorkspaceAuthBoundary = () => {
   )
 }
 
-const router = createBrowserRouter([
+const businessChildren = [
+  {path: 'dashboard', element: guarded('yuheng.page.dashboard', <DashboardPage />)},
+  {path: 'yuheng-groups', element: guarded('yuheng.page.yuheng.groups', <GatewayGroupsPage />)},
+  {path: 'applications', element: guarded('yuheng.page.applications', <ApplicationsPage />)},
+  {path: 'openapi-sync', element: guarded('yuheng.page.openapi.sync', <OpenApiSyncPage />)},
+  {path: 'yuheng-groups/:groupId/overview', element: guarded('yuheng.page.yuheng.groups.groupId.overview', <GatewayGroupDetailPage />)},
+  {path: 'yuheng-groups/:groupId/draft/routes', element: guarded('yuheng.page.yuheng.groups.groupId.draft.routes', <DraftPage />)},
+  {path: 'yuheng-groups/:groupId/draft/policies', element: guarded('yuheng.page.yuheng.groups.groupId.draft.policies', <DraftPage />)},
+  {path: 'yuheng-groups/:groupId/releases', element: guarded('yuheng.page.yuheng.groups.groupId.releases', <ReleasesPage />)},
+  {path: 'yuheng-groups/:groupId/releases/:releaseId', element: guarded('yuheng.page.yuheng.groups.groupId.releases.releaseId', <ReleaseDetailPage />)},
+  {path: 'interface-catalog', element: guarded('yuheng.page.interface.catalog', <CatalogPage />)},
+  {path: 'applications/:applicationId/catalog', element: guarded('yuheng.page.applications.applicationId.catalog', <CatalogPage />)},
+  {path: 'operations/:operationId', element: guarded('yuheng.page.operations.operationId', <OperationPage />)},
+  {path: 'mcp/servers', element: guarded('yuheng.page.mcp.servers', <McpServersPage />)},
+  {path: 'mcp/servers/:groupId/:serverId', element: guarded('yuheng.page.mcp.servers.serverId', <McpServerWorkbenchPage />)},
+  {path: 'observability/traces', element: guarded('yuheng.page.observability.traces', <TracesPage />)},
+  {path: 'audit', element: guarded('yuheng.page.audit', <AuditPage />)},
+  {path: 'llm/configuration', element: guarded('yuheng.page.llm.configuration', <LlmConfigurationPage />)},
+  {path: '*', element: <Result status="404" title="404" subTitle="页面不存在" />},
+]
+
+const standaloneRoutes = [
   {path: LOGIN_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage />},
   {path: POPUP_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage popup />},
   {path: STANDALONE_LOGIN, caseSensitive: true, element: <StandaloneAuthorizationPage />},
   {element: <WorkspaceAuthBoundary />, children: [
-  {path: '/login', element: <LoginPage />},
+    {path: '/login', element: <LoginPage />},
+    {
+      path: '/',
+      element: <RequireAuth><AdminLayout /></RequireAuth>,
+      errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
+      children: [
+        {index: true, element: <Navigate replace to="/dashboard" />},
+        ...businessChildren,
+      ],
+    },
+  ]},
+]
+
+interface WujieRuntimeWindow extends Window {
+  $wujie?: {
+    props?: {
+      embedded?: boolean
+      workbenchHost?: WorkbenchHost
+    }
+  }
+}
+
+type NavigationRequestFn = (mode: 'push' | 'replace', target: RouteTarget) => BridgeResult
+
+function WorkbenchNavigationSync({
+  requestNavRef,
+}: {
+  requestNavRef: {current: NavigationRequestFn | null}
+}) {
+  const {requestNavigation} = useEmbeddedWorkbench()
+  useEffect(() => {
+    requestNavRef.current = requestNavigation
+    return () => {
+      if (requestNavRef.current === requestNavigation) {
+        requestNavRef.current = null
+      }
+    }
+  }, [requestNavRef, requestNavigation])
+  return null
+}
+
+function YuhengWorkbenchBridge({
+  workbenchHost,
+  onPresent,
+  requestNavRef,
+}: {
+  workbenchHost: WorkbenchHost
+  onPresent: (
+    presentation: Presentation,
+    permission: ReturnType<typeof usePermission>,
+    authorized: boolean,
+  ) => Promise<BridgeResult> | BridgeResult
+  requestNavRef: {current: NavigationRequestFn | null}
+}) {
+  const {loading, authorization, error} = useAuth()
+  const permission = usePermission(authorization?.snapshot ?? null, authorization?.binding ?? null)
+  const authorized = authorization?.snapshot.catalogScope.applicationCode === 'yuheng'
+
+  const status: AppCatalogStatus = loading
+    ? 'authorizing'
+    : authorized
+      ? 'ready'
+      : error
+        ? 'failed'
+        : 'denied'
+
+  const pages = useMemo(() => {
+    if (status !== 'ready') return []
+    return buildYuhengCatalogPages(permission)
+  }, [permission, status])
+
+  const handlePresent = useCallback(
+    (presentation: Presentation) => onPresent(presentation, permission, authorized),
+    [authorized, onPresent, permission],
+  )
+
+  return (
+    <EmbeddedWorkbench host={workbenchHost} status={status} pages={pages} onPresent={handlePresent}>
+      <WorkbenchNavigationSync requestNavRef={requestNavRef} />
+      <Outlet />
+    </EmbeddedWorkbench>
+  )
+}
+
+const createWorkbenchRoutes = (
+  workbenchHost: WorkbenchHost,
+  onPresent: (
+    presentation: Presentation,
+    permission: ReturnType<typeof usePermission>,
+    authorized: boolean,
+  ) => Promise<BridgeResult> | BridgeResult,
+  requestNavRef: {current: NavigationRequestFn | null},
+) => [
+  {path: LOGIN_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage />},
+  {path: POPUP_CALLBACK, caseSensitive: true, element: <OAuthCallbackPage popup />},
+  {path: STANDALONE_LOGIN, caseSensitive: true, element: <StandaloneAuthorizationPage />},
   {
-    path: '/',
-    element: <RequireAuth><AdminLayout /></RequireAuth>,
-    errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
+    element: <WorkspaceAuthBoundary />,
     children: [
-      {index: true, element: <Navigate replace to="/dashboard" />},
-      {path: 'dashboard', element: guarded('yuheng.page.dashboard', <DashboardPage />)},
-      {path: 'yuheng-groups', element: guarded('yuheng.page.yuheng.groups', <GatewayGroupsPage />)},
-      {path: 'applications', element: guarded('yuheng.page.applications', <ApplicationsPage />)},
-      {path: 'openapi-sync', element: guarded('yuheng.page.openapi.sync', <OpenApiSyncPage />)},
-      {path: 'yuheng-groups/:groupId/overview', element: guarded('yuheng.page.yuheng.groups.groupId.overview', <GatewayGroupDetailPage />)},
-      {path: 'yuheng-groups/:groupId/draft/routes', element: guarded('yuheng.page.yuheng.groups.groupId.draft.routes', <DraftPage />)},
-      {path: 'yuheng-groups/:groupId/draft/policies', element: guarded('yuheng.page.yuheng.groups.groupId.draft.policies', <DraftPage />)},
-      {path: 'yuheng-groups/:groupId/releases', element: guarded('yuheng.page.yuheng.groups.groupId.releases', <ReleasesPage />)},
-      {path: 'yuheng-groups/:groupId/releases/:releaseId', element: guarded('yuheng.page.yuheng.groups.groupId.releases.releaseId', <ReleaseDetailPage />)},
-      {path: 'interface-catalog', element: guarded('yuheng.page.interface.catalog', <CatalogPage />)},
-      {path: 'applications/:applicationId/catalog', element: guarded('yuheng.page.applications.applicationId.catalog', <CatalogPage />)},
-      {path: 'operations/:operationId', element: guarded('yuheng.page.operations.operationId', <OperationPage />)},
-      {path: 'mcp/servers', element: guarded('yuheng.page.mcp.servers', <McpServersPage />)},
-      {path: 'mcp/servers/:groupId/:serverId', element: guarded('yuheng.page.mcp.servers.serverId', <McpServerWorkbenchPage />)},
-      {path: 'observability/traces', element: guarded('yuheng.page.observability.traces', <TracesPage />)},
-      {path: 'audit', element: guarded('yuheng.page.audit', <AuditPage />)},
-      {path: 'llm/configuration', element: guarded('yuheng.page.llm.configuration', <LlmConfigurationPage />)},
-      {path: '*', element: <Result status="404" title="404" subTitle="页面不存在" />},
+      {
+        element: (
+          <YuhengWorkbenchBridge
+            workbenchHost={workbenchHost}
+            onPresent={onPresent}
+            requestNavRef={requestNavRef}
+          />
+        ),
+        children: [
+          {path: '/login', element: <LoginPage />},
+          {
+            path: '/',
+            element: <RequireAuth><AdminLayout /></RequireAuth>,
+            errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
+            children: [
+              {path: '__workbench/idle', element: null},
+              ...businessChildren,
+            ],
+          },
+        ],
+      },
     ],
   },
-]}], {basename: basePath})
+]
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -159,21 +290,122 @@ const queryClient = new QueryClient({
   },
 })
 
-export const App = () => (
-  <ConfigProvider
-    locale={zhCN}
-    theme={{
-      token: {
-        colorPrimary: '#3157d5',
-        borderRadius: 8,
-        colorBgLayout: '#f4f6fa',
-      },
-    }}
-  >
-    <QueryClientProvider client={queryClient}>
-      <Suspense fallback={<LoadingBlock />}>
-        <RouterProvider router={router} />
-      </Suspense>
-    </QueryClientProvider>
-  </ConfigProvider>
-)
+export const App = () => {
+  const [router, setRouter] = useState<
+    ReturnType<typeof createBrowserRouter> | ReturnType<typeof createMemoryRouter> | null
+  >(null)
+  const isHostNavigationRef = useRef(false)
+  const lastHostUrlRef = useRef('/__workbench/idle')
+  const requestNavRef = useRef<NavigationRequestFn | null>(null)
+
+  useEffect(() => {
+    let currentRouter:
+      | ReturnType<typeof createBrowserRouter>
+      | ReturnType<typeof createMemoryRouter>
+      | undefined
+    let unsubscribe: (() => void) | undefined
+    let active = true
+
+    queueMicrotask(() => {
+      if (!active) return
+      const workbenchHost = (window as WujieRuntimeWindow).$wujie?.props?.workbenchHost
+      if (!workbenchHost) {
+        currentRouter = createBrowserRouter(standaloneRoutes, {basename: basePath})
+        setRouter(currentRouter)
+        return
+      }
+
+      const navigateFromHost = async (nextUrl: string) => {
+        if (!currentRouter) return
+        lastHostUrlRef.current = nextUrl
+        isHostNavigationRef.current = true
+        try {
+          await currentRouter.navigate(nextUrl, {replace: true})
+        } finally {
+          isHostNavigationRef.current = false
+        }
+      }
+
+      const memRouter = createMemoryRouter(
+        createWorkbenchRoutes(
+          workbenchHost,
+          async (presentation, permission, authorized): Promise<BridgeResult> => {
+            if (presentation.signal.aborted) {
+              return {ok: false, code: 'SUPERSEDED'}
+            }
+            if (presentation.mode === 'suspend') {
+              return {ok: true}
+            }
+            if (presentation.mode === 'close') {
+              const currentPath = currentRouter?.state.location.pathname ?? '/__workbench/idle'
+              if (currentPath !== '/__workbench/idle') {
+                const matchedCurrent = matchYuhengRoute(currentPath)
+                if (matchedCurrent && presentation.tabKey.includes(matchedCurrent.route.pageId)) {
+                  await navigateFromHost('/__workbench/idle')
+                }
+              }
+              return {ok: true}
+            }
+            const matched = matchYuhengRoute(presentation.target.path)
+            if (!matched) {
+              return {ok: false, code: 'NOT_FOUND'}
+            }
+            if (!authorized || !canAccessYuhengRoute(permission, matched.route)) {
+              return {ok: false, code: 'DENIED'}
+            }
+            await navigateFromHost(`${presentation.target.path}${presentation.target.search}`)
+            return {ok: true}
+          },
+          requestNavRef,
+        ),
+        {initialEntries: ['/__workbench/idle']},
+      )
+
+      unsubscribe = memRouter.subscribe((state) => {
+        if (isHostNavigationRef.current) return
+        if (state.location.pathname === '/__workbench/idle') return
+        if (!matchYuhengRoute(state.location.pathname)) return
+        const mode = state.historyAction === 'REPLACE' ? 'replace' : 'push'
+        const target: RouteTarget = {
+          path: state.location.pathname,
+          search: state.location.search,
+        }
+        isHostNavigationRef.current = true
+        void memRouter.navigate(lastHostUrlRef.current, {replace: true}).finally(() => {
+          isHostNavigationRef.current = false
+          requestNavRef.current?.(mode, target)
+        })
+      })
+
+      currentRouter = memRouter
+      setRouter(memRouter)
+    })
+
+    return () => {
+      active = false
+      unsubscribe?.()
+      currentRouter?.dispose()
+    }
+  }, [])
+
+  if (!router) return null
+
+  return (
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        token: {
+          colorPrimary: '#3157d5',
+          borderRadius: 8,
+          colorBgLayout: '#f4f6fa',
+        },
+      }}
+    >
+      <QueryClientProvider client={queryClient}>
+        <Suspense fallback={<LoadingBlock />}>
+          <RouterProvider router={router} />
+        </Suspense>
+      </QueryClientProvider>
+    </ConfigProvider>
+  )
+}

@@ -16,6 +16,7 @@ import {Badge, Space} from 'antd'
 import {useQueryClient} from '@tanstack/react-query'
 import {
     EnterpriseLayout,
+    useEmbeddedWorkbench,
     type EnterpriseLayoutConfig,
     type EnterpriseNavigationItem,
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
@@ -87,6 +88,7 @@ export const AdminLayout = () => {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const auth = useAuth()
+  const { embedded: workbenchEmbedded } = useEmbeddedWorkbench()
   const permission = usePermission(auth.authorization?.snapshot ?? null, auth.authorization?.binding ?? null)
 
   const embedded = (window as WujieRuntimeWindow).$wujie?.props?.embedded === true
@@ -123,6 +125,10 @@ export const AdminLayout = () => {
   const layoutConfig: EnterpriseLayoutConfig = embedded
     ? {...config, hideHeader: true, hideFooter: true}
     : config
+
+  if (workbenchEmbedded) {
+    return <Outlet />
+  }
 
   return (
     <EnterpriseLayout config={layoutConfig}>

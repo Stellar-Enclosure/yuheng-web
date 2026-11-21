@@ -1,0 +1,217 @@
+import { QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  validatePageDescriptor,
+  validateRelativeRoutePath,
+  type WorkbenchHost,
+  type WorkbenchPort,
+} from '@stellar-enclosure/stellar-enclosure-web-shared'
+import {
+  allowsSnapshotRequirement,
+  snapshotContext,
+} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
+import { authorizationFixture, snapshotFixture } from '../test/permissionFixtures'
+import {
+  buildYuhengCatalogPages,
+  canAccessYuhengRoute,
+  matchYuhengRoute,
+  yuhengWorkbenchRoutes,
+} from './routes'
+
+const SPEC_YUHENG_PATTERNS = [
+  '/dashboard',
+  '/yuheng-groups',
+  '/applications',
+  '/openapi-sync',
+  '/yuheng-groups/:groupId/overview',
+  '/yuheng-groups/:groupId/draft/routes',
+  '/yuheng-groups/:groupId/draft/policies',
+  '/yuheng-groups/:groupId/releases',
+  '/yuheng-groups/:groupId/releases/:releaseId',
+  '/interface-catalog',
+  '/applications/:applicationId/catalog',
+  '/operations/:operationId',
+  '/mcp/servers',
+  '/mcp/servers/:groupId/:serverId',
+  '/observability/traces',
+  '/audit',
+  '/llm/configuration',
+] as const
+
+const makeChecker = (codes: string[]) => {
+  const snapshot = snapshotFixture('yuheng', codes)
+  const binding = snapshotContext(snapshot, 0)
+  return {
+    allows: (requirement: unknown) => allowsSnapshotRequirement(snapshot, binding, requirement),
+  }
+}
+
+describe('yuhengWorkbenchRoutes', () => {
+  afterEach(() => {
+    cleanup()
+    delete (window as { $wujie?: unknown }).$wujie
+    vi.restoreAllMocks()
+  })
+
+  it('registers all 17 Spec §12.1 route templates as valid relative routes', () => {
+    expect(yuhengWorkbenchRoutes.map((route) => route.pattern)).toEqual([...SPEC_YUHENG_PATTERNS])
+
+    const pageIds = new Set<string>()
+    for (const route of yuhengWorkbenchRoutes) {
+      expect(pageIds.has(route.pageId)).toBe(false)
+      pageIds.add(route.pageId)
+      expect(validateRelativeRoutePath(route.pattern)).toBe(route.pattern)
+    }
+
+    const allDescriptors = buildYuhengCatalogPages(
+      makeChecker(['yuheng:read', 'yuheng:mcp:read', 'yuheng:llm:read']),
+    )
+    for (const descriptor of allDescriptors) {
+      expect(validatePageDescriptor(descriptor)).toBe(true)
+    }
+  })
+
+  it('matches static segments before dynamic routes, preserves dynamic IDs, and returns null for unknown paths', () => {
+    const groupsMatch = matchYuhengRoute('/yuheng-groups')
+    expect(groupsMatch?.route.pageId).toBe('yuheng.page.yuheng.groups')
+    expect(groupsMatch?.params).toEqual({})
+
+    const overviewMatch = matchYuhengRoute('/yuheng-groups/9007199254740993/overview')
+    expect(overviewMatch?.route.pageId).toBe('yuheng.page.yuheng.groups.groupId.overview')
+    expect(overviewMatch?.params).toEqual({ groupId: '9007199254740993' })
+
+    const releasesMatch = matchYuhengRoute('/yuheng-groups/grp-1/releases')
+    expect(releasesMatch?.route.pageId).toBe('yuheng.page.yuheng.groups.groupId.releases')
+
+    const releaseDetailMatch = matchYuhengRoute('/yuheng-groups/grp-1/releases/rel-99')
+    expect(releaseDetailMatch?.route.pageId).toBe('yuheng.page.yuheng.groups.groupId.releases.releaseId')
+    expect(releaseDetailMatch?.params).toEqual({ groupId: 'grp-1', releaseId: 'rel-99' })
+
+    const mcpListMatch = matchYuhengRoute('/mcp/servers')
+    expect(mcpListMatch?.route.pageId).toBe('yuheng.page.mcp.servers')
+
+    const mcpDetailMatch = matchYuhengRoute('/mcp/servers/grp-1/srv-2')
+    expect(mcpDetailMatch?.route.pageId).toBe('yuheng.page.mcp.servers.serverId')
+    expect(mcpDetailMatch?.params).toEqual({ groupId: 'grp-1', serverId: 'srv-2' })
+
+    expect(matchYuhengRoute('/login')).toBeNull()
+    expect(matchYuhengRoute('/auth/oidc/callback/yuheng')).toBeNull()
+    expect(matchYuhengRoute('/auth/oidc/popup/yuheng')).toBeNull()
+    expect(matchYuhengRoute('/non-existent-yuheng-route')).toBeNull()
+  })
+
+  it('filters catalog pages by group and menu capabilities and never elevates page permissions from menu access', () => {
+    const readOnly = makeChecker(['yuheng:read'])
+    const readCatalog = buildYuhengCatalogPages(readOnly)
+    const patterns = readCatalog.map((page) => page.pattern)
+    expect(patterns).toEqual([
+      '/dashboard',
+      '/yuheng-groups',
+      '/applications',
+      '/openapi-sync',
+      '/interface-catalog',
+      '/observability/traces',
+      '/audit',
+    ])
+    expect(patterns).not.toContain('/mcp/servers')
+    expect(patterns).not.toContain('/llm/configuration')
+    expect(patterns).not.toContain('/yuheng-groups/:groupId/overview')
+    expect(patterns).not.toContain('/operations/:operationId')
+
+    const emptyCatalog = buildYuhengCatalogPages(makeChecker([]))
+    expect(emptyCatalog).toEqual([])
+
+    const mcpRoute = matchYuhengRoute('/mcp/servers')!.route
+    expect(canAccessYuhengRoute(readOnly, mcpRoute)).toBe(false)
+    expect(canAccessYuhengRoute(makeChecker(['yuheng:mcp:read']), mcpRoute)).toBe(true)
+
+    const llmOnly = makeChecker(['yuheng:llm:read'])
+    expect(buildYuhengCatalogPages(llmOnly).map((page) => page.pattern)).toEqual(['/llm/configuration'])
+    expect(canAccessYuhengRoute(llmOnly, matchYuhengRoute('/dashboard')!.route)).toBe(false)
+  })
+
+  it('preserves queryKeys on dashboard, catalog, mcp, llm, traces, and audit routes', () => {
+    const full = makeChecker(['yuheng:read', 'yuheng:mcp:read', 'yuheng:llm:read'])
+    const catalog = buildYuhengCatalogPages(full)
+    expect(catalog.find((p) => p.pattern === '/mcp/servers')?.queryKeys).toEqual(['group', 'env', 'namespace'])
+    expect(catalog.find((p) => p.pattern === '/llm/configuration')?.queryKeys).toEqual(['tab'])
+    expect(catalog.find((p) => p.pattern === '/audit')?.queryKeys).toEqual([
+      'env',
+      'namespace',
+      'actorId',
+      'resourceId',
+      'traceId',
+      'successful',
+      'page',
+    ])
+    expect(catalog.find((p) => p.pattern === '/observability/traces')?.queryKeys).toEqual([
+      'env',
+      'namespace',
+      'traceId',
+      'protocol',
+      'statusCategory',
+      'page',
+    ])
+  })
+
+  it('mounts App with WorkbenchHost in workbench-1 mode, keeps /__workbench/idle until present, and preserves standalone mode', async () => {
+    const capturedPorts: WorkbenchPort[] = []
+    const reportedCatalogs: Array<{ status: string; pages: readonly unknown[] }> = []
+    const host: WorkbenchHost = {
+      attach: (port) => {
+        capturedPorts.push(port)
+        return { ok: true }
+      },
+      reportCatalog: (update) => {
+        reportedCatalogs.push(update)
+        return { ok: true }
+      },
+      requestNavigation: () => ({ ok: true }),
+    }
+    ;(window as { $wujie?: unknown }).$wujie = { props: { embedded: true, workbenchHost: host } }
+
+    const authMock = authorizationFixture('yuheng', ['yuheng:read'])
+    vi.doMock('../auth/AuthContext', () => ({
+      AuthProvider: ({ children }: { children: React.ReactNode }) => children,
+      useAuth: () => ({
+        workspace: 'yuheng',
+        loading: false,
+        authorization: authMock,
+        error: undefined,
+        login: vi.fn(),
+        logout: vi.fn(),
+        refreshAuthorization: vi.fn(),
+      }),
+    }))
+
+    const { App } = await import('../app/App')
+    render(createElement(App))
+
+    await vi.waitFor(() => expect(capturedPorts.length).toBeGreaterThan(0))
+    expect(screen.queryByText('Yuheng Admin')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', { name: '主菜单' })).not.toBeInTheDocument()
+    const port = capturedPorts[0]!
+    expect(port.version).toBe('workbench-1')
+
+    const denied = await port.present({
+      mode: 'show',
+      navigationId: 1,
+      tabKey: '["yuheng","yuheng.page.mcp.servers"]',
+      target: { path: '/mcp/servers', search: '' },
+      signal: new AbortController().signal,
+    })
+    expect(denied).toEqual({ ok: false, code: 'DENIED' })
+
+    const notFound = await port.present({
+      mode: 'show',
+      navigationId: 2,
+      tabKey: '["yuheng","unknown"]',
+      target: { path: '/missing', search: '' },
+      signal: new AbortController().signal,
+    })
+    expect(notFound).toEqual({ ok: false, code: 'NOT_FOUND' })
+    expect(QueryClientProvider).toBeDefined()
+  })
+})

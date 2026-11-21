@@ -1,3 +1,4 @@
+import {EmbeddedWorkbench, type WorkbenchHost} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {authorizationFixture} from '../test/permissionFixtures'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {cleanup, render, screen} from '@testing-library/react'
@@ -94,6 +95,39 @@ describe('AdminLayout', () => {
     renderLayout('/mcp/servers/1/21')
     expect(screen.getByText('MCP Control Plane').closest('.ant-menu-item')).toHaveClass('ant-menu-item-selected')
     expect(screen.queryByText('Remote Providers')).not.toBeInTheDocument()
+  })
+
+  it('omits sidebar, header, and footer under workbench-1 EmbeddedWorkbench while keeping outlet content', () => {
+    const host: WorkbenchHost = {
+      attach: () => ({ok: true}),
+      reportCatalog: () => ({ok: true}),
+      requestNavigation: () => ({ok: true}),
+    }
+    ;(window as WujieTestWindow).$wujie = {props: {embedded: true}}
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <EmbeddedWorkbench
+            host={host}
+            status="ready"
+            pages={[]}
+            onPresent={async () => ({ok: true})}
+          >
+            <Routes>
+              <Route path="/" element={<AdminLayout />}>
+                <Route path="dashboard" element={<div>Dashboard</div>} />
+              </Route>
+            </Routes>
+          </EmbeddedWorkbench>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByText('Dashboard')).toBeInTheDocument()
+    expect(screen.queryByText('Yuheng Admin')).not.toBeInTheDocument()
+    expect(screen.queryByText('网关治理')).not.toBeInTheDocument()
+    expect(screen.queryByRole('navigation', {name: '主菜单'})).not.toBeInTheDocument()
+    expect(screen.queryByText('版本 v0.0.1')).not.toBeInTheDocument()
   })
 
 })
