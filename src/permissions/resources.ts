@@ -858,16 +858,18 @@ export const messages = defineMessages([
   {
     "key": "yuheng.button.ReleaseDetailPage.canChangeExposure",
     "pageCode": "yuheng.web.permissions",
-    "defaultLocale": "zh-CN",
+    "defaultLocale": "en-US",
     "defaults": {
+      "en-US": "Set URL status",
       "zh-CN": "设置 URL 状态"
     }
   },
   {
     "key": "yuheng.button.ReleaseDetailPage.canReopenExposure",
     "pageCode": "yuheng.web.permissions",
-    "defaultLocale": "zh-CN",
+    "defaultLocale": "en-US",
     "defaults": {
+      "en-US": "Reopen URL",
       "zh-CN": "重新开放 URL"
     }
   },
