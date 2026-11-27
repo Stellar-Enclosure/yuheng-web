@@ -1,6 +1,7 @@
 import {ApiError, AuthRequestContext, createHttpClient, createPublicOAuthClient, PublicOAuthError, relayPublicOAuthPopupCode,
   type PublicOAuthClientOptions, type PublicOAuthRegistration, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import type {WorkspaceResource} from './workspaceResource'
+import {runtimeOAuthConfig} from '../runtimeConfig'
 
 export const LOGIN_CALLBACK = '/auth/oidc/callback/:registrationId'
 export const POPUP_CALLBACK = '/auth/oidc/popup/:registrationId'
@@ -171,7 +172,7 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
 }
 
 const fetchCurrent: typeof fetch = (...args) => globalThis.fetch(...args)
-export const workspaceOAuth = createWorkspaceAuth(import.meta.env.VITE_YUHENG_OAUTH_CONFIG, import.meta.env.BASE_URL, window, {
+export const workspaceOAuth = createWorkspaceAuth(runtimeOAuthConfig(import.meta.env.VITE_YUHENG_OAUTH_CONFIG), import.meta.env.BASE_URL, window, {
   fetch: fetchCurrent,
   replaceLocation: url => window.history.replaceState(window.history.state, '', url),
 })
