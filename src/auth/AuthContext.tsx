@@ -1,3 +1,4 @@
+import {runtimePermissionScope} from '../runtimeConfig'
 import {createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react'
 import type {PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useQueryClient} from '@tanstack/react-query'
@@ -60,11 +61,12 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
       capture.assertCurrent()
       const snapshot = typeof envelope === 'object' && envelope !== null && 'success' in envelope
         ? (envelope as {success: unknown; data?: unknown}).success === true ? (envelope as {data?: unknown}).data : null : envelope
+      const scope = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
       if (!isPermissionSnapshot(snapshot) || snapshot.issuer !== identity.issuer || snapshot.subject !== identity.subject
         || snapshot.catalogScope.tenantId !== identity.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'
         || snapshot.catalogScope.applicationCode !== resource
-        || snapshot.catalogScope.namespaceCode !== (import.meta.env.VITE_PERMISSION_NAMESPACE ?? '')
-        || snapshot.catalogScope.environment !== (import.meta.env.VITE_PERMISSION_ENVIRONMENT ?? '')
+        || snapshot.catalogScope.namespaceCode !== scope.namespace
+        || snapshot.catalogScope.environment !== scope.environment
         || !(Date.parse(snapshot.snapshotExpiresAt) > Date.now())) throw new Error('当前权限快照与应用身份或部署范围不一致')
       if (serial !== generation.current) return
       setAuthorization({identity, snapshot, binding: snapshotContext(snapshot, capture.epoch),
