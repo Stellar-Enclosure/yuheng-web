@@ -134,8 +134,10 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
   useEffect(() => {
     if (!authorization) return
     const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
-    const deadline = setTimeout(clearAuthorization, Math.max(1, Math.min(remaining, 2_147_483_647)))
-    const renewal = authClient.isEmbedded() && remaining > 5_000
+    const embedded = authClient.isEmbedded()
+    const deadline = setTimeout(embedded ? () => void refreshAuthorization().catch(() => undefined) : clearAuthorization,
+      Math.max(1, Math.min(remaining, 2_147_483_647)))
+    const renewal = embedded && remaining > 5_000
       ? setTimeout(() => void refreshAuthorization(true).catch(() => undefined), Math.max(5_000, remaining - 20_000))
       : undefined
     return () => { clearTimeout(deadline); clearTimeout(renewal) }
