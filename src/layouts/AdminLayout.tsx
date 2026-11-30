@@ -13,7 +13,7 @@ import {
       ThunderboltOutlined,
 } from '@ant-design/icons'
 import {Badge, Space} from 'antd'
-import {useQueryClient} from '@tanstack/react-query'
+import type {PropsWithChildren} from 'react'
 import {
     EnterpriseLayout,
     useEmbeddedWorkbench,
@@ -84,15 +84,17 @@ const navigation: readonly GatewayNavItem[] = [
   },
 ]
 
-export const AdminLayout = () => {
+export const AdminLayout = ({children}: PropsWithChildren) => {
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
   const auth = useAuth()
   const { embedded: workbenchEmbedded } = useEmbeddedWorkbench()
   const permission = usePermission(auth.authorization?.snapshot ?? null, auth.authorization?.binding ?? null)
 
   const embedded = (window as WujieRuntimeWindow).$wujie?.props?.embedded === true
-  const items: EnterpriseNavigationItem[] = filterNavigation(navigation, Object.fromEntries(resources.map(resource => [resource.key, permission.allows('requirement' in resource ? resource.requirement : {access: resource.access})])))
+  const items: EnterpriseNavigationItem[] = auth.authorization
+    ? filterNavigation(navigation, Object.fromEntries(resources.map(resource => [resource.key, permission.allows('requirement' in resource ? resource.requirement : {access: resource.access})])))
+    : []
+  const content = children ?? <Outlet />
 
   const config: EnterpriseLayoutConfig = {
     platformName: 'Yuheng Admin',
@@ -112,7 +114,6 @@ export const AdminLayout = () => {
               icon: <LogoutOutlined />,
               onClick: () => {
                 void auth.logout()
-                queryClient.clear()
                 navigate('/login', { replace: true })
               },
             },
@@ -127,12 +128,12 @@ export const AdminLayout = () => {
     : config
 
   if (workbenchEmbedded) {
-    return <Outlet />
+    return content
   }
 
   return (
     <EnterpriseLayout config={layoutConfig}>
-      <Outlet />
+      {content}
     </EnterpriseLayout>
   )
 }
