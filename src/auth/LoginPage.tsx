@@ -1,4 +1,4 @@
-import {Alert, Button, Card, Typography} from 'antd'
+import {Alert, Button, Card, Result, Spin, Typography} from 'antd'
 import {Navigate, useLocation} from 'react-router-dom'
 import {useState} from 'react'
 import {useAuth} from './AuthContext'
@@ -19,7 +19,17 @@ export const LoginPage = () => {
     setPending(true)
     try { await auth.login(destination) } finally { setPending(false) }
   }
-  const standaloneUrl = workspaceAuth[auth.workspace].standaloneUrl()
+  const grant = workspaceAuth[auth.workspace]
+  if (grant.isEmbedded()) {
+    if (auth.loading) return <Spin fullscreen description="正在进入应用" />
+    const denied = auth.error === 'AUTHORIZATION_REJECTED' || auth.error === '当前身份无权访问此工作区'
+    const expired = !auth.error || auth.error === 'AUTHORIZATION_REQUIRED'
+    return <Result status={denied ? '403' : 'warning'}
+      title={denied ? '当前身份无权访问' : expired ? '当前登录已失效' : '暂时无法打开应用'}
+      subTitle={expired ? '请返回门户重新登录。' : undefined}
+      extra={!denied && !expired && <Button onClick={() => void auth.refreshAuthorization().catch(() => undefined)}>重试</Button>} />
+  }
+  const standaloneUrl = grant.standaloneUrl()
   return (
     <main className="login-shell">
       <Card className="login-card">

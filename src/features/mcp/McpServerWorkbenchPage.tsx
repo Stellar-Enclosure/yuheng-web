@@ -140,7 +140,7 @@ function McpServerWorkbench({ groupId, serverId }: { groupId: string; serverId: 
         <Card title="天枢已发布版本">
           {!canRead ? <Space direction="vertical">
             <Typography.Text type="secondary">查看天枢版本需要独立目录授权。</Typography.Text>
-            {auth.configured && <Button onClick={() => void auth.authorize()} loading={auth.pending}>授权天枢目录</Button>}
+            {auth.configured && !auth.embedded && <Button onClick={() => void auth.authorize()} loading={auth.pending}>授权天枢目录</Button>}
             {auth.error && <Alert type="warning" title={auth.error} />}
             {auth.error && auth.standalone && <a href={auth.standalone} target="_blank" rel="noreferrer">打开独立玉衡入口</a>}
           </Space> : resource.error || versions.error ? <QueryFailure error={resource.error ?? versions.error} /> :

@@ -90,7 +90,7 @@ export const McpServersPage = () => {
             <Card title="天枢 MCP 目录">
               {!canReadCatalog ? <Space direction="vertical">
                 <Typography.Text type="secondary">{authorization.configured ? '授权后可选择天枢已发布的 MCP 版本。' : '当前部署未配置天枢目录访问。'}</Typography.Text>
-                {authorization.configured && <Button loading={authorization.pending} onClick={() => void authorization.authorize()}>授权天枢目录</Button>}
+                {authorization.configured && !authorization.embedded && <Button loading={authorization.pending} onClick={() => void authorization.authorize()}>授权天枢目录</Button>}
                 {authorization.error && <Alert type="warning" title={authorization.error} />}
                 {authorization.error && authorization.standalone && <a href={authorization.standalone} target="_blank" rel="noreferrer">打开独立玉衡入口</a>}
               </Space> : catalog.error ? <QueryFailure error={catalog.error} retry={() => void catalog.refetch()} /> :

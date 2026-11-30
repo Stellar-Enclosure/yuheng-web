@@ -16,7 +16,7 @@ export const McpApprovalPanel = ({serverCode}: {readonly serverCode: string}) =>
   const runtime = useMcpRuntimeGrant()
   const canApprove = runtime.hasScope(mcpApprovalScope)
   if (!canApprove || !runtime.actor) return <Alert type="info" title="签发 Approval 需要 MCP 执行资源授权" description={runtime.error}
-    action={<Button loading={runtime.pending} onClick={() => void runtime.authorize()}>授权审批</Button>} />
+    action={!runtime.embedded && <Button loading={runtime.pending} onClick={() => void runtime.authorize()}>授权审批</Button>} />
   return <AuthorizedApproval key={runtime.epoch} serverCode={serverCode} actor={runtime.actor} />
 }
 

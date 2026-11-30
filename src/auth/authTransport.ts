@@ -20,7 +20,7 @@ interface OAuthConfig {
   readonly tianshuConsoleUrl?: string
   readonly workspaces: Registrations
 }
-type ResourceHint = {readonly resource: string; readonly issuer: string; readonly tenantId: string}
+type ResourceHint = {readonly resource: string; readonly issuer: string; readonly tenantId: string; readonly subject?: string}
 type Runtime = Window & {
   $wujie?: {props?: {embedded?: boolean; resourceContext?: ResourceHint}}
   __POWERED_BY_WUJIE__?: boolean
@@ -82,10 +82,10 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
   const config = readConfig(text, base)
   const embedded = () => browser.__POWERED_BY_WUJIE__ === true || browser.$wujie?.props?.embedded === true
   const registrations = workspaces.flatMap(workspace => config?.workspaces[workspace] ?? [])
-  const useEmbeddedPortalPopup = Boolean(config?.embeddedOrigin && embedded() && browser.origin === config.embeddedOrigin)
+  const usePortalSession = Boolean(config?.embeddedOrigin && embedded() && browser.origin === config.embeddedOrigin)
   const effectiveRegistrations = registrations.map(reg => {
     const {embeddedPopupRedirectUri, ...baseReg} = reg
-    if (useEmbeddedPortalPopup && embeddedPopupRedirectUri && config?.embeddedOrigin) {
+    if (usePortalSession && embeddedPopupRedirectUri && config?.embeddedOrigin) {
       return {
         ...baseReg,
         redirectUri: `${config.embeddedOrigin}/auth/oidc/child-callback/${PLATFORM_KEY}/${encodeURIComponent(reg.id)}`,
@@ -106,6 +106,12 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
       : browser.location.origin === config.webOrigin ? realm : undefined
     return selected && config.workspaces[workspace]?.find(reg => sameRealm(reg, selected))
   }
+  const authorizeEmbedded = (reg: WorkspaceRegistration, signal?: AbortSignal) => {
+    const subject = browser.$wujie?.props?.resourceContext?.subject
+    if (!client || !usePortalSession || !reg.embeddedPopupRedirectUri || !subject) throw invalid()
+    client.selectResource(reg.id)
+    return client.authorizeSilently(reg.id, signal, subject)
+  }
   const takeGrant = (workspace: WorkspaceResource) => {
     const context = new AuthRequestContext()
     for (const reg of config?.workspaces[workspace] ?? []) {
@@ -113,14 +119,15 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
     }
     return {
       context,
+      isEmbedded: embedded,
       isConfigured: () => Boolean(selection(workspace)),
-      identity: async () => {
+      identity: async (signal?: AbortSignal) => {
         const reg = selection(workspace)
-        return reg && client?.identity(reg.id)
+        return reg && (embedded() ? authorizeEmbedded(reg, signal) : client?.identity(reg.id))
       },
       authority: (): ResourceRequestAuthority => {
         const reg = selection(workspace)
-        if (!reg || !client?.identity(reg.id)) {
+        if (!client || !reg || (!embedded() && !client.identity(reg.id))) {
           throw new ApiError('需要当前工作区的资源授权', 401, 'AUTHENTICATION_REQUIRED', {retryable: false})
         }
         return {...client.authority(reg.id), context}
@@ -137,13 +144,14 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
       login: async (returnTo: string, signal?: AbortSignal): Promise<boolean> => {
         const reg = selection(workspace)
         if (!client || !reg) throw invalid()
-        const popup = embedded() || workspace === 'mcp-runtime' || workspace === 'tianshu'
-        const allowedPopupOrigin = browser.origin === config?.webOrigin
-          || (embedded() && config?.embeddedOrigin !== undefined && browser.origin === config.embeddedOrigin && Boolean(reg.embeddedPopupRedirectUri))
-        if (popup && !allowedPopupOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
+        if (embedded()) {
+          await authorizeEmbedded(reg, signal)
+          return true
+        }
         client.selectResource(reg.id)
         realm = reg
-        if (popup) {
+        if (workspace === 'mcp-runtime' || workspace === 'tianshu') {
+          if (browser.origin !== config?.webOrigin) throw new PublicOAuthError('POPUP_UNAVAILABLE')
           await client.authorizeInPopup(reg.id, signal)
           return true
         }

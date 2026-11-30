@@ -46,15 +46,18 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
     setLoading(false)
     return generation.current
   }, [queryClient])
-  const refreshAuthorization = useCallback(async () => {
-    const serial = clearAuthorization()
+  const refreshAuthorization = useCallback(async (background = false) => {
+    if (background && pending.current) return
+    const serial = background ? generation.current : clearAuthorization()
     const controller = new AbortController()
     pending.current = controller
-    setLoading(true)
-    setError(undefined)
+    if (!background) {
+      setLoading(true)
+      setError(undefined)
+    }
     const capture = authClient.context.capture(controller.signal)
     try {
-      const identity = await authClient.identity()
+      const identity = await authClient.identity(capture.signal)
       capture.assertCurrent()
       if (serial !== generation.current || !identity) return
       const envelope = await workspaceTransport[resource].request<unknown>('/api/v1/authorization/effective-permissions', {signal: capture.signal})
@@ -72,14 +75,14 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
       setAuthorization({identity, snapshot, binding: snapshotContext(snapshot, capture.epoch),
         user: {id: identity.subject, tenantId: identity.tenantId, identitySub: identity.subject}})
     } catch (failure) {
-      if (serial === generation.current) {
+      if (serial === generation.current && !background) {
         setAuthorization(undefined)
         setError(failure instanceof Error ? failure.message : '权限视图不可用')
       }
       throw failure
     } finally {
       if (pending.current === controller) pending.current = null
-      if (serial === generation.current) setLoading(false)
+      if (serial === generation.current && !background) setLoading(false)
     }
   }, [authClient, resource, clearAuthorization])
   const login = useCallback(async (returnTo = resource === 'yaoguang' ? '/knowledge' : '/dashboard') => {
@@ -130,9 +133,13 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
   }, [refreshAuthorization, clearAuthorization, authClient, queryClient, resource])
   useEffect(() => {
     if (!authorization) return
-    const deadline = setTimeout(clearAuthorization, Math.max(1, Math.min(Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now(), 2_147_483_647)))
-    return () => clearTimeout(deadline)
-  }, [authorization, clearAuthorization])
+    const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
+    const deadline = setTimeout(clearAuthorization, Math.max(1, Math.min(remaining, 2_147_483_647)))
+    const renewal = authClient.isEmbedded() && remaining > 5_000
+      ? setTimeout(() => void refreshAuthorization(true).catch(() => undefined), Math.max(5_000, remaining - 20_000))
+      : undefined
+    return () => { clearTimeout(deadline); clearTimeout(renewal) }
+  }, [authorization, authClient, clearAuthorization, refreshAuthorization])
   const value = useMemo(() => ({workspace: resource, loading, authorization, error, login, logout, refreshAuthorization}),
     [resource, loading, authorization, error, login, logout, refreshAuthorization])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
@@ -147,11 +154,24 @@ export const useAuth = (): AuthState => {
 function useSecondaryResourceGrant(resource: 'mcp-runtime' | 'tianshu', label: string) {
   const {authorization} = useAuth()
   const grant = workspaceAuth[resource]
+  const embedded = grant.isEmbedded()
   const epoch = useSyncExternalStore(grant.context.subscribe, () => grant.context.epoch, () => grant.context.epoch)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const operation = useRef<AbortController | null>(null)
   useEffect(() => () => operation.current?.abort(), [])
+  useEffect(() => {
+    if (!embedded || !authorization || !grant.isConfigured()) return
+    const controller = new AbortController()
+    queueMicrotask(() => {
+      if (controller.signal.aborted) return
+      setPending(true)
+      void grant.identity(controller.signal).catch(() => {
+        if (!controller.signal.aborted) setError(`当前身份无法访问${label}`)
+      }).finally(() => { if (!controller.signal.aborted) setPending(false) })
+    })
+    return () => controller.abort()
+  }, [embedded, authorization, grant, label])
   const authorize = async (): Promise<void> => {
     if (operation.current || !authorization) return
     const controller = new AbortController()
@@ -168,7 +188,7 @@ function useSecondaryResourceGrant(resource: 'mcp-runtime' | 'tianshu', label: s
     }
   }
   const hasScope = (scope: string) => Boolean(authorization && grant.hasScope(scope))
-  return {actor: authorization?.identity, epoch, hasScope, authorize, pending, error,
+  return {actor: authorization?.identity, epoch, hasScope, authorize, pending, error, embedded,
     configured: grant.isConfigured(), standalone: workspaceAuth.yuheng.standaloneUrl()}
 }
 

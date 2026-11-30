@@ -165,7 +165,7 @@ it('uses the Portal hint only for an approved child and offers exact top-level a
     $wujie: {props: {resourceContext: {resource: yuheng.resource, issuer, tenantId: '1'}}}}
   const auth = createWorkspaceAuth(config, base, runtime, {crypto: webcrypto as unknown as Crypto})
   expect(auth.authorization.yuheng.standaloneUrl()).toBe(webOrigin + base + 'auth/standalone/yuheng-1')
-  await expect(auth.authorization.yaoguang.login('/dashboard')).rejects.toMatchObject({code: 'POPUP_UNAVAILABLE'})
+  await expect(auth.authorization.yaoguang.login('/dashboard')).rejects.toMatchObject({code: 'INVALID_CONFIGURATION'})
   runtime.$wujie.props.resourceContext.resource = yaoguang.resource
   expect(auth.authorization.yuheng.standaloneUrl()).toBeUndefined()
   await expect(auth.authorization.yuheng.login('/dashboard')).rejects.toMatchObject({code: 'INVALID_CONFIGURATION'})

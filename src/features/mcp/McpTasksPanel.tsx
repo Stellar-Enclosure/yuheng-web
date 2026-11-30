@@ -10,7 +10,7 @@ export const McpTasksPanel = ({serverCode}: {readonly serverCode: string}) => {
   const runtime = useMcpRuntimeGrant()
   const canRead = runtime.hasScope(mcpTaskReadScope)
   if (!canRead || !runtime.actor) return <Alert type="info" title="查看任务需要 MCP 执行资源授权" description={runtime.error}
-    action={<Button loading={runtime.pending} onClick={() => void runtime.authorize()}>授权任务管理</Button>} />
+    action={!runtime.embedded && <Button loading={runtime.pending} onClick={() => void runtime.authorize()}>授权任务管理</Button>} />
   return <AuthorizedTasks key={runtime.epoch} serverCode={serverCode} actor={runtime.actor}
     epoch={runtime.epoch} canCancel={runtime.hasScope(mcpTaskCancelScope)} />
 }

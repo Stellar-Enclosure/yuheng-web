@@ -2,6 +2,8 @@ import {Result, Spin} from 'antd'
 import {Navigate, useLocation} from 'react-router-dom'
 import type {PropsWithChildren} from 'react'
 import {useAuth} from './AuthContext'
+import {LoginPage} from './LoginPage'
+import {workspaceAuth} from './authTransport'
 import {workspaceLoginPath} from './workspaceResource'
 import {type Capability, useCapability} from '../app/capabilities'
 
@@ -9,7 +11,8 @@ export const RequireAuth = ({ children }: PropsWithChildren) => {
   const auth = useAuth()
   const location = useLocation()
   if (auth.loading) return <Spin fullscreen tip="校验登录态" />
-    if (!auth.authorization) {
+  if (!auth.authorization) {
+    if (workspaceAuth[auth.workspace].isEmbedded()) return <LoginPage />
     return <Navigate replace to={workspaceLoginPath(auth.workspace)} state={{ from: location.pathname }} />
   }
   return children
