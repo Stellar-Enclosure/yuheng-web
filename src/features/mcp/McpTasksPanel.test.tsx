@@ -50,5 +50,9 @@ describe('MCP runtime task authority', () => {
     expect(await screen.findByText('example-tool')).toBeInTheDocument()
     expect(screen.queryByText('other-tool')).not.toBeInTheDocument()
     expect(screen.getByRole('button', {name: '取消任务'})).toBeDisabled()
+    expect(fixtures.tasks).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', {name: /查\s*询/}))
+    await waitFor(() => expect(fixtures.tasks).toHaveBeenCalledTimes(2))
   })
 })

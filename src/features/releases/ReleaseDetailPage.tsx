@@ -2,7 +2,7 @@ import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-s
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Card, Descriptions, Drawer, Input, Modal, Space, Table, Tabs, Typography, message } from 'antd'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { ReleaseAttempt, ReleaseClusterTarget, ReleaseExposureOutcome, ReleaseTarget } from '../../api/types'
@@ -12,10 +12,10 @@ import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
 import { ExposureStatePanel } from '../exposures/ExposureStatePanel'
-import { hasNativeRelease, releaseOutcome, shouldPollRelease } from './releaseState'
+import { hasNativeRelease, releaseOutcome } from './releaseState'
 
 export const ReleaseDetailPage = () => {
-  const { embedded, active } = useEmbeddedWorkbench()
+  const { embedded } = useEmbeddedWorkbench()
   const { groupId = '', releaseId = '' } = useParams()
   const queryClient = useQueryClient()
   const canPublish = useCapability('yuheng.button.ReleaseDetailPage.canPublish')
@@ -25,23 +25,14 @@ export const ReleaseDetailPage = () => {
   const exposureFieldsWritable = useWritableFields('GatewayUrlExposureStateRequestDTO')
   const canChangeExposure = useCapability('yuheng.button.ReleaseDetailPage.canChangeExposure')
   const canReopenExposure = useCapability('yuheng.button.ReleaseDetailPage.canReopenExposure')
-  const [visible, setVisible] = useState(document.visibilityState === 'visible')
   const [rollbackOpen, setRollbackOpen] = useState(false)
   const [diffOpen, setDiffOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [actionError, setActionError] = useState<string>()
-  useEffect(() => {
-    const listener = () => setVisible(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', listener)
-    return () => document.removeEventListener('visibilitychange', listener)
-  }, [])
   const release = useQuery({
     queryKey: ['release', releaseId],
     queryFn: ({ signal }) => gatewayApi.release(releaseId, signal),
     enabled: Boolean(releaseId),
-    refetchOnWindowFocus: 'always',
-    refetchInterval: (query) =>
-      shouldPollRelease(query.state.data, visible && active) ? 2_000 : false,
   })
   const draft = useQuery({
     queryKey: ['draft', groupId],
@@ -80,7 +71,7 @@ export const ReleaseDetailPage = () => {
     onError: (error) => setActionError(error instanceof Error ? error.message : '回滚创建失败'),
   })
   if (release.isLoading) return <LoadingBlock />
-  if (release.error || !release.data) return <QueryFailure error={release.error} />
+  if (release.error || !release.data) return <QueryFailure error={release.error} retry={() => void release.refetch()} />
   const status = release.data.status.toUpperCase()
   const native = hasNativeRelease(release.data)
   const outcome = releaseOutcome(release.data)
@@ -126,6 +117,7 @@ export const ReleaseDetailPage = () => {
           <Descriptions.Item label="变更原因">{release.data.changeReason}</Descriptions.Item>
         </Descriptions>
         <Space wrap>
+          <Button loading={release.isFetching} onClick={() => void release.refetch()}>刷新发布状态</Button>
           <Button onClick={() => setDiffOpen(true)}>
             查看 Release Diff
           </Button>

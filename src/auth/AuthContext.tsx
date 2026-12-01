@@ -19,11 +19,13 @@ type AuthState = {
   loading: boolean
   authorization?: WorkspaceAuthorization
   error?: string
+  readonly permissionExpired: boolean
   login: (returnTo?: string) => Promise<void>
   logout: (sso?: boolean) => Promise<void>
   refreshAuthorization: () => Promise<void>
 }
 const AuthContext = createContext<AuthState | undefined>(undefined)
+const PERMISSION_SNAPSHOT_EXPIRED = '页面权限已过期'
 
 type WorkspaceAuthProps = PropsWithChildren<{resource?: WorkspaceResource}>
 export const AuthProvider = ({children, resource = 'yuheng'}: WorkspaceAuthProps) =>
@@ -46,15 +48,12 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
     setLoading(false)
     return generation.current
   }, [queryClient])
-  const refreshAuthorization = useCallback(async (background = false) => {
-    if (background && pending.current) return
-    const serial = background ? generation.current : clearAuthorization()
+  const refreshAuthorization = useCallback(async () => {
+    const serial = clearAuthorization()
     const controller = new AbortController()
     pending.current = controller
-    if (!background) {
-      setLoading(true)
-      setError(undefined)
-    }
+    setLoading(true)
+    setError(undefined)
     const capture = authClient.context.capture(controller.signal)
     try {
       const identity = await authClient.identity(capture.signal)
@@ -75,14 +74,14 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
       setAuthorization({identity, snapshot, binding: snapshotContext(snapshot, capture.epoch),
         user: {id: identity.subject, tenantId: identity.tenantId, identitySub: identity.subject}})
     } catch (failure) {
-      if (serial === generation.current && !background) {
+      if (serial === generation.current) {
         setAuthorization(undefined)
         setError(failure instanceof Error ? failure.message : '权限视图不可用')
       }
       throw failure
     } finally {
       if (pending.current === controller) pending.current = null
-      if (serial === generation.current && !background) setLoading(false)
+      if (serial === generation.current) setLoading(false)
     }
   }, [authClient, resource, clearAuthorization])
   const login = useCallback(async (returnTo = resource === 'yaoguang' ? '/knowledge' : '/dashboard') => {
@@ -133,16 +132,17 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
   }, [refreshAuthorization, clearAuthorization, authClient, queryClient, resource])
   useEffect(() => {
     if (!authorization) return
+    const currentGeneration = generation.current
     const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
-    const embedded = authClient.isEmbedded()
-    const deadline = setTimeout(embedded ? () => void refreshAuthorization().catch(() => undefined) : clearAuthorization,
-      Math.max(1, Math.min(remaining, 2_147_483_647)))
-    const renewal = embedded && remaining > 5_000
-      ? setTimeout(() => void refreshAuthorization(true).catch(() => undefined), Math.max(5_000, remaining - 20_000))
-      : undefined
-    return () => { clearTimeout(deadline); clearTimeout(renewal) }
-  }, [authorization, authClient, clearAuthorization, refreshAuthorization])
-  const value = useMemo(() => ({workspace: resource, loading, authorization, error, login, logout, refreshAuthorization}),
+    const deadline = setTimeout(() => {
+      if (generation.current !== currentGeneration || authClient.context.epoch !== authorization.binding.requestEpoch) return
+      clearAuthorization()
+      setError(PERMISSION_SNAPSHOT_EXPIRED)
+    }, Math.max(1, Math.min(remaining, 2_147_483_647)))
+    return () => clearTimeout(deadline)
+  }, [authorization, authClient, clearAuthorization])
+  const value = useMemo(() => ({workspace: resource, loading, authorization, error,
+    permissionExpired: error === PERMISSION_SNAPSHOT_EXPIRED, login, logout, refreshAuthorization}),
     [resource, loading, authorization, error, login, logout, refreshAuthorization])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

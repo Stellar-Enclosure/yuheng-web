@@ -25,9 +25,3 @@ export const releaseOutcome = (
   if (!hasNativeRelease(release)) return 'HISTORICAL'
   return release.status === 'SUCCESS' && allExposuresObserved(release) ? 'SUCCESS' : 'PROGRESS'
 }
-
-export const shouldPollRelease = (
-  release: GatewayRelease | undefined,
-  visible: boolean,
-): boolean => Boolean(visible && release && hasNativeRelease(release)
-  && !terminalFailures.has(release.status) && releaseOutcome(release) !== 'SUCCESS')

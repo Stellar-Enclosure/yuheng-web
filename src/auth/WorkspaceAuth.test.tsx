@@ -1,15 +1,21 @@
 import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {MemoryRouter} from 'react-router-dom'
 import {AuthProvider, useAuth} from './AuthContext'
 import {workspaceAuth, workspaceOAuth, workspaceTransport} from './authTransport'
 import {identityFixture, snapshotFixture} from '../test/permissionFixtures'
+import {LoginPage} from './LoginPage'
 
 const Probe = () => {
   const auth = useAuth()
   return <><p>{auth.workspace}:{auth.authorization?.user.id ?? 'none'}</p>
     <button onClick={() => void auth.logout()}>logout</button>
     <button onClick={() => void auth.refreshAuthorization().catch(() => undefined)}>reload</button></>
+}
+const RecoveryProbe = () => {
+  const auth = useAuth()
+  return auth.loading || auth.authorization ? <Probe /> : <MemoryRouter><LoginPage /></MemoryRouter>
 }
 beforeEach(() => {
   vi.stubEnv('VITE_PERMISSION_NAMESPACE', 'default')
@@ -23,12 +29,12 @@ beforeEach(() => {
     workspaceAuth.yuheng.context.invalidate()
   })
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.useRealTimers() })
 
-const renderWorkspace = (resource: 'yaoguang' | 'yuheng') => {
+const renderWorkspace = (resource: 'yaoguang' | 'yuheng', child = <Probe />) => {
   const queryClient = new QueryClient()
   const boundary = (workspace: 'yaoguang' | 'yuheng') => <QueryClientProvider client={queryClient}>
-    <AuthProvider resource={workspace}><Probe /></AuthProvider>
+    <AuthProvider resource={workspace}>{child}</AuthProvider>
   </QueryClientProvider>
   const view = render(boundary(resource))
   return {...view, queryClient, switchTo: (workspace: 'yaoguang' | 'yuheng') => view.rerender(boundary(workspace))}
@@ -41,6 +47,27 @@ describe('current application permission context', () => {
     expect(workspaceAuth.yaoguang.identity).toHaveBeenCalledOnce()
     expect(workspaceAuth.yuheng.identity).not.toHaveBeenCalled()
     expect(workspaceTransport.yaoguang.request).toHaveBeenCalledWith('/api/v1/authorization/effective-permissions', expect.objectContaining({signal: expect.any(AbortSignal)}))
+  })
+  it('clears expired embedded permissions and waits for the refresh action', async () => {
+    vi.useFakeTimers()
+    const workspace = 'yuheng'
+    const grant = workspaceAuth[workspace]
+    const request = vi.mocked(workspaceTransport[workspace].request)
+    vi.spyOn(grant, 'isEmbedded').mockReturnValue(true)
+    const response = () => ({success: true, data: {...snapshotFixture(workspace),
+      snapshotExpiresAt: new Date(Date.now() + 30_000).toISOString()}})
+    request.mockImplementation(async () => response())
+    await act(async () => { renderWorkspace(workspace, <RecoveryProbe />) })
+    expect(screen.getByText(`${workspace}:user-a`)).toBeInTheDocument()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByText('页面权限已过期')).toBeInTheDocument()
+    expect(screen.queryByText(`${workspace}:user-a`)).not.toBeInTheDocument()
+    expect(grant.identity).toHaveBeenCalledOnce()
+    expect(request).toHaveBeenCalledOnce()
+    await act(async () => { fireEvent.click(screen.getByRole('button', {name: '刷新权限'})) })
+    expect(screen.getByText(`${workspace}:user-a`)).toBeInTheDocument()
+    expect(request).toHaveBeenCalledTimes(2)
   })
   it.each(['issuer', 'subject', 'tenant', 'application', 'environment'])('rejects a mismatched %s', async field => {
     const valid = snapshotFixture('yaoguang')

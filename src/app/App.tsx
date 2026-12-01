@@ -206,11 +206,11 @@ function YuhengWorkbenchBridge({
   ) => Promise<BridgeResult> | BridgeResult
   requestNavRef: {current: NavigationRequestFn | null}
 }) {
-  const {loading, authorization, error} = useAuth()
+  const {loading, authorization, error, permissionExpired} = useAuth()
   const permission = usePermission(authorization?.snapshot ?? null, authorization?.binding ?? null)
   const authorized = authorization?.snapshot.catalogScope.applicationCode === 'yuheng'
 
-  const status: AppCatalogStatus = loading
+  const status: AppCatalogStatus = loading || permissionExpired
     ? 'authorizing'
     : authorized
       ? 'ready'
@@ -285,6 +285,7 @@ const queryClient = new QueryClient({
       },
       staleTime: 15_000,
       refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
     },
     mutations: { retry: false },
   },

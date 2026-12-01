@@ -28,8 +28,12 @@ function AuthorizedTasks({serverCode, actor, epoch, canCancel}: {
   useEffect(() => () => {
     queryClient.removeQueries({queryKey: ['mcp-runtime-tasks', actor.issuer, actor.tenantId, actor.subject, epoch, serverCode]})
   }, [actor.issuer, actor.subject, actor.tenantId, epoch, queryClient, serverCode])
-  const tasks = useQuery({queryKey, queryFn: ({signal}) => mcpRuntimeApi.tasks(actor, filter || undefined, signal), retry: false,
-    enabled: filter !== undefined, refetchInterval: query => query.state.error ? false : 5000})
+  const tasks = useQuery({
+    queryKey,
+    queryFn: ({signal}) => mcpRuntimeApi.tasks(actor, filter || undefined, signal),
+    enabled: filter !== undefined,
+    retry: false,
+  })
   const cancel = useMutation({
     mutationFn: (task: McpTask) => mcpRuntimeApi.cancelTask(actor, task.id, task.revision),
     onSuccess: async () => {await queryClient.invalidateQueries({queryKey})},
@@ -39,7 +43,11 @@ function AuthorizedTasks({serverCode, actor, epoch, canCancel}: {
     <Alert type="info" title="Egon 运行任务扩展" description="任务策略随天枢 SI 版本发布。此处查看当前租户的任务，并提交取消请求。" />
     <Space wrap style={{marginBlock: 16}}>
       <Input aria-label="Client ID" placeholder="Client ID（可选）" value={clientId} onChange={event => setClientId(event.target.value)} />
-      <Button onClick={() => setFilter(clientId.trim())}>查询</Button>
+      <Button loading={tasks.isFetching} onClick={() => {
+        const requestedClient = clientId.trim()
+        if (requestedClient === filter) void tasks.refetch()
+        else setFilter(requestedClient)
+      }}>查询</Button>
     </Space>
     {(tasks.error || cancel.error) && <QueryFailure error={tasks.error ?? cancel.error} />}
     <Table<McpTask> rowKey="id" loading={tasks.isFetching}

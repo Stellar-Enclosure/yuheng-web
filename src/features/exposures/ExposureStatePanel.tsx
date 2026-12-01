@@ -20,18 +20,10 @@ export const ExposureStatePanel = ({canRead, ...props}: ExposureStateProps) =>
 function AuthorizedExposureStatePanel({exposureId, canWrite, canReopen}: Omit<ExposureStateProps, 'canRead'>) {
   const queryClient = useQueryClient()
   const queryKey = ['yuheng-exposure-control', exposureId]
-  const [pollAfter, setPollAfter] = useState(2)
   const read = useQuery({
     queryKey,
     queryFn: ({signal}) => exposureApi.get(exposureId, signal),
     retry: false,
-    refetchInterval: query => {
-      const status = query.state.data?.view.reconcileStatus
-      if (query.state.error instanceof GatewayApiError && query.state.error.status === 429) {
-        return Math.min(2_147_483_647, Math.max(2, query.state.error.retryAfterSeconds ?? 2) * 1000)
-      }
-      return status === 'PENDING' || status === 'RECONCILING' ? Math.min(2_147_483_647, pollAfter * 1000) : false
-    },
   })
   const [target, setTarget] = useState<{state: ExposureState; etag: string}>()
   const [reason, setReason] = useState('')
@@ -51,7 +43,6 @@ function AuthorizedExposureStatePanel({exposureId, canWrite, canReopen}: Omit<Ex
     setNotice(undefined)
     try {
       const result = await exposureApi.replace(exposureId, command)
-      setPollAfter(Math.max(2, result.retryAfter ?? 2))
       queryClient.setQueryData<ExposureRead>(queryKey, previous => previous?.etag === command.etag
         ? {view: result.view, etag: result.etag} : previous)
       setTarget(undefined)

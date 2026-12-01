@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GatewayRelease } from '../../api/types'
-import { releaseOutcome, shouldPollRelease } from './releaseState'
+import { releaseOutcome } from './releaseState'
 
 const release = (status: string, partialApplied = false): GatewayRelease => ({
   id: 'r1',
@@ -27,7 +27,6 @@ describe('release evidence state', () => {
   it('ignores archived ACKs as current publication proof', () => {
     const archived = {...release('SUCCESS'), structuredDiff: {}, exposureOutcomes: [], clusterTargets: []}
     expect(releaseOutcome(archived)).toBe('HISTORICAL')
-    expect(shouldPollRelease(archived, true)).toBe(false)
   })
 
   it('keeps a successful status pending until the current URL and cluster target match', () => {
@@ -37,17 +36,7 @@ describe('release evidence state', () => {
       effectiveState: 'CLOSED', result: 'CLOSED_OVERRIDE', errorCode: null}
     const pending = {...release('SUCCESS'), structuredDiff: {exposureCount: 1}, exposureOutcomes: [entry], clusterTargets: [target]}
     expect(releaseOutcome(pending)).toBe('PROGRESS')
-    expect(shouldPollRelease(pending, true)).toBe(true)
-    expect(shouldPollRelease(pending, false)).toBe(false)
     const done = {...pending, exposureOutcomes: [{...entry, observedGeneration: '9'}], clusterTargets: [{...target, converged: true}]}
     expect(releaseOutcome(done)).toBe('SUCCESS')
-    expect(shouldPollRelease(done, true)).toBe(false)
-  })
-
-  it('polls only visible non-terminal releases', () => {
-    expect(shouldPollRelease(release('PUBLISHING'), true)).toBe(true)
-    expect(shouldPollRelease(release('PUBLISHING'), false)).toBe(false)
-    expect(shouldPollRelease(release('SUCCESS'), true)).toBe(false)
-    expect(shouldPollRelease(release('SUPERSEDED'), true)).toBe(false)
   })
 })

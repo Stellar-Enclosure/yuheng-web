@@ -73,7 +73,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('shows a yuheng call that arrives after the page was opened', async () => {
+it('shows calls that arrive after opening the page only after manual refresh', async () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -93,12 +93,14 @@ it('shows a yuheng call that arrives after the page was opened', async () => {
   expect(screen.queryByText(pageWithNewTrace.items[0].traceId)).not.toBeInTheDocument()
 
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(5_000)
-    await vi.waitFor(() => {
-      expect(gatewayApi.traces).toHaveBeenCalledTimes(2)
-    })
+    await vi.advanceTimersByTimeAsync(30_000)
   })
+  expect(gatewayApi.traces).toHaveBeenCalledTimes(1)
 
+  fireEvent.click(screen.getByRole('button', {name: '刷新调用观测'}))
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+
+  expect(gatewayApi.traces).toHaveBeenCalledTimes(2)
   expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument()
 })
 
@@ -145,7 +147,7 @@ it('keeps traces summary-only when the backend has no detail mapping', async () 
   expect(screen.queryByRole('button', {name: '查看详情'})).not.toBeInTheDocument()
 })
 
-it('keeps existing rows visible when a background refresh fails', async () => {
+it('keeps existing rows visible when manual refresh fails', async () => {
   vi.mocked(gatewayApi.traces).mockReset()
     .mockResolvedValueOnce(pageWithNewTrace)
     .mockRejectedValueOnce(new GatewayApiError(500, 'TRACE_REFRESH_FAILED', 'refresh failed'))
@@ -160,11 +162,10 @@ it('keeps existing rows visible when a background refresh fails', async () => {
   await act(async () => {
     await vi.waitFor(() => expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument())
   })
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(5_000)
-    await vi.waitFor(() => expect(gatewayApi.traces).toHaveBeenCalledTimes(2))
-  })
+  fireEvent.click(screen.getByRole('button', {name: '刷新调用观测'}))
+  await act(async () => { await vi.advanceTimersByTimeAsync(100) })
 
+  expect(gatewayApi.traces).toHaveBeenCalledTimes(2)
   expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument()
   expect(screen.getByText('刷新失败，当前显示最近一次成功结果')).toBeInTheDocument()
 })

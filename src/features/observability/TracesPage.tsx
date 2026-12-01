@@ -1,7 +1,7 @@
 import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Form, Input, Select, Table, Typography } from 'antd'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { Scope, TraceSummary } from '../../api/types'
@@ -14,9 +14,8 @@ import {
   writeScopeSearchParams,
 } from '../../hooks/scopeSearchParams'
 export const TracesPage = () => {
-  const { embedded, active } = useEmbeddedWorkbench()
+  const { embedded } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [visible, setVisible] = useState(document.visibilityState === 'visible')
   const scope = readScopeSearchParams(searchParams, ['env', 'namespace'])
   const requestScope = hasRequiredScopeFields(scope, ['env', 'namespace'])
     ? scope as Pick<Scope, 'env' | 'namespace'>
@@ -27,18 +26,11 @@ export const TracesPage = () => {
     next.delete('namespace')
     return next
   }, [searchParams])
-  useEffect(() => {
-    const listener = () => setVisible(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', listener)
-    return () => document.removeEventListener('visibilitychange', listener)
-  }, [])
   const query = useQuery({
     queryKey: ['traces', requestScope, search.toString()],
     queryFn: ({ signal }) => gatewayApi.traces(requestScope!, search, signal),
     enabled: Boolean(requestScope),
     retry: false,
-    refetchInterval: requestScope && visible && active ? 5_000 : false,
-    refetchIntervalInBackground: false,
   })
   const updateScope = (value: Partial<Scope>) => {
     const next = writeScopeSearchParams(searchParams, value, ['env', 'namespace'])
@@ -84,6 +76,9 @@ export const TracesPage = () => {
               <Form.Item><button type="submit" className="ant-btn ant-btn-primary">查询</button></Form.Item>
             </Form>
           </>
+        )}
+        toolbar={requestScope && (
+          <Button aria-label="刷新调用观测" loading={query.isFetching} onClick={() => void query.refetch()}>刷新</Button>
         )}
         pageState={{ loading: false, error: undefined, empty: false }}
         table={!requestScope ? <EmptyBlock description="请选择 Env 和 Namespace 查询范围" /> : (

@@ -19,6 +19,8 @@ export const LoginPage = () => {
     setPending(true)
     try { await auth.login(destination) } finally { setPending(false) }
   }
+  if (auth.permissionExpired) return <Result status="warning" title="页面权限已过期"
+    extra={<Button type="primary" onClick={() => void auth.refreshAuthorization().catch(() => undefined)}>刷新权限</Button>} />
   const grant = workspaceAuth[auth.workspace]
   if (grant.isEmbedded()) {
     if (auth.loading) return <Spin fullscreen description="正在进入应用" />
