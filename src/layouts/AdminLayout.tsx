@@ -96,8 +96,10 @@ export const AdminLayout = ({children}: PropsWithChildren) => {
     : []
   const content = children ?? <Outlet />
 
+  const platformName = 'Yuheng Admin'
   const config: EnterpriseLayoutConfig = {
-    platformName: 'Yuheng Admin',
+    platformName,
+    logo: <img src={`${import.meta.env.BASE_URL}favicon.png`} alt={platformName} width={28} height={28} style={{display: 'block'}}/>,
     navigation: items,
     actions: (
       <Space size="middle" wrap>
