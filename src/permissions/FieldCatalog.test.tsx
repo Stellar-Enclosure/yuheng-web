@@ -24,13 +24,15 @@ describe('complete-replacement field experience', () => {
     const readonly = {...catalog, fields: {...catalog.fields, [key]: {...catalog.fields[key], inputBinding: false}}}
     expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(readonly)}).result.current).toBe(false)
   })
-  it('keeps the form readonly on missing metadata, changed catalog or missing write permission', () => {
+  it('defaults to writable on missing metadata or differing catalogVersion, and denies on missing write permission or unauthenticated actor', () => {
     state.authorization = authorizationFixture('yuheng', ['yuheng:llm:write'])
-    expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(null)}).result.current).toBe(false)
+    expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(null)}).result.current).toBe(true)
     const catalog = writableCatalog()
-    expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper({...catalog, catalogVersion: '99'})}).result.current).toBe(false)
+    expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper({...catalog, catalogVersion: '99'})}).result.current).toBe(true)
     state.authorization = authorizationFixture('yuheng', ['yuheng:llm:read'])
     expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(catalog)}).result.current).toBe(false)
+    state.authorization = undefined
+    expect(renderHook(() => useWritableFields('LlmChannelCommandDTO'), {wrapper: wrapper(null)}).result.current).toBe(false)
   })
   it('requires independent write bindings for state and reason and retires native MCP form fields', () => {
     const code = 'yuheng:exposures:write'
