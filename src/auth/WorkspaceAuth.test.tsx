@@ -48,7 +48,7 @@ describe('current application permission context', () => {
     expect(workspaceAuth.yuheng.identity).not.toHaveBeenCalled()
     expect(workspaceTransport.yaoguang.request).toHaveBeenCalledWith('/api/v1/authorization/effective-permissions', expect.objectContaining({signal: expect.any(AbortSignal)}))
   })
-  it('clears expired embedded permissions and waits for the refresh action', async () => {
+  it('silently renews embedded permissions before expiry and falls back to expired prompt only when renewal fails', async () => {
     vi.useFakeTimers()
     const workspace = 'yuheng'
     const grant = workspaceAuth[workspace]
@@ -56,18 +56,23 @@ describe('current application permission context', () => {
     vi.spyOn(grant, 'isEmbedded').mockReturnValue(true)
     const response = () => ({success: true, data: {...snapshotFixture(workspace),
       snapshotExpiresAt: new Date(Date.now() + 30_000).toISOString()}})
-    request.mockImplementation(async () => response())
+    request.mockImplementationOnce(async () => response())
+      .mockImplementationOnce(async () => response())
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockImplementation(async () => response())
     await act(async () => { renderWorkspace(workspace, <RecoveryProbe />) })
     expect(screen.getByText(`${workspace}:user-a`)).toBeInTheDocument()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.getByText(`${workspace}:user-a`)).toBeInTheDocument()
+    expect(screen.queryByText('页面权限已过期')).not.toBeInTheDocument()
+    expect(request).toHaveBeenCalledTimes(2)
 
     await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
     expect(screen.getByText('页面权限已过期')).toBeInTheDocument()
     expect(screen.queryByText(`${workspace}:user-a`)).not.toBeInTheDocument()
-    expect(grant.identity).toHaveBeenCalledOnce()
-    expect(request).toHaveBeenCalledOnce()
     await act(async () => { fireEvent.click(screen.getByRole('button', {name: '刷新权限'})) })
     expect(screen.getByText(`${workspace}:user-a`)).toBeInTheDocument()
-    expect(request).toHaveBeenCalledTimes(2)
   })
   it.each(['issuer', 'subject', 'tenant', 'application', 'environment'])('rejects a mismatched %s', async field => {
     const valid = snapshotFixture('yaoguang')

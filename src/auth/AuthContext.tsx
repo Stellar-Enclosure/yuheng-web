@@ -26,6 +26,7 @@ type AuthState = {
 }
 const AuthContext = createContext<AuthState | undefined>(undefined)
 const PERMISSION_SNAPSHOT_EXPIRED = '页面权限已过期'
+const SILENT_RENEW_LEAD_MS = 15_000
 
 type WorkspaceAuthProps = PropsWithChildren<{resource?: WorkspaceResource}>
 export const AuthProvider = ({children, resource = 'yuheng'}: WorkspaceAuthProps) =>
@@ -130,17 +131,66 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
       queryClient.clear()
     }
   }, [refreshAuthorization, clearAuthorization, authClient, queryClient, resource])
+  const latestExpiresAt = useRef(0)
+  const silentRefreshAuthorization = useCallback(async (expectedGeneration: number, expectedEpoch: number) => {
+    const controller = new AbortController()
+    const capture = authClient.context.capture(controller.signal)
+    if (capture.epoch !== expectedEpoch) return
+    try {
+      const identity = await authClient.identity(capture.signal)
+      capture.assertCurrent()
+      if (expectedGeneration !== generation.current || !identity) return
+      const envelope = await workspaceTransport[resource].request<unknown>('/api/v1/authorization/effective-permissions', {signal: capture.signal})
+      capture.assertCurrent()
+      const snapshot = typeof envelope === 'object' && envelope !== null && 'success' in envelope
+        ? (envelope as {success: unknown; data?: unknown}).success === true ? (envelope as {data?: unknown}).data : null : envelope
+      const scope = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
+      if (!isPermissionSnapshot(snapshot) || snapshot.issuer !== identity.issuer || snapshot.subject !== identity.subject
+        || snapshot.catalogScope.tenantId !== identity.tenantId || snapshot.catalogScope.businessCode !== 'xingyuan'
+        || snapshot.catalogScope.applicationCode !== resource
+        || snapshot.catalogScope.namespaceCode !== scope.namespace
+        || snapshot.catalogScope.environment !== scope.environment
+        || !(Date.parse(snapshot.snapshotExpiresAt) > Date.now())) throw new Error('当前权限快照与应用身份或部署范围不一致')
+      if (expectedGeneration !== generation.current) return
+      latestExpiresAt.current = Date.parse(snapshot.snapshotExpiresAt)
+      setAuthorization({identity, snapshot, binding: snapshotContext(snapshot, capture.epoch),
+        user: {id: identity.subject, tenantId: identity.tenantId, identitySub: identity.subject}})
+    } catch {
+      // If silent renewal fails, the hard expiry timer below will surface the error cleanly.
+    }
+  }, [authClient, resource])
   useEffect(() => {
     if (!authorization) return
     const currentGeneration = generation.current
-    const remaining = Date.parse(authorization.snapshot.snapshotExpiresAt) - Date.now()
+    const expectedEpoch = authorization.binding.requestEpoch
+    const expiresAt = Date.parse(authorization.snapshot.snapshotExpiresAt)
+    latestExpiresAt.current = expiresAt
+    const remaining = expiresAt - Date.now()
+    let renewing = false
+    const triggerSilentRefresh = () => {
+      if (renewing || generation.current !== currentGeneration || authClient.context.epoch !== expectedEpoch) return
+      renewing = true
+      void silentRefreshAuthorization(currentGeneration, expectedEpoch).finally(() => { renewing = false })
+    }
+    const silentDelay = Math.max(1_000, Math.min(remaining - SILENT_RENEW_LEAD_MS, 2_147_483_647))
+    const silentRenew = setTimeout(triggerSilentRefresh, silentDelay)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && Date.now() >= expiresAt - SILENT_RENEW_LEAD_MS) {
+        triggerSilentRefresh()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
     const deadline = setTimeout(() => {
-      if (generation.current !== currentGeneration || authClient.context.epoch !== authorization.binding.requestEpoch) return
+      if (generation.current !== currentGeneration || authClient.context.epoch !== expectedEpoch || Date.now() < latestExpiresAt.current) return
       clearAuthorization()
       setError(PERMISSION_SNAPSHOT_EXPIRED)
     }, Math.max(1, Math.min(remaining, 2_147_483_647)))
-    return () => clearTimeout(deadline)
-  }, [authorization, authClient, clearAuthorization])
+    return () => {
+      clearTimeout(silentRenew)
+      clearTimeout(deadline)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [authorization, authClient, clearAuthorization, silentRefreshAuthorization])
   const value = useMemo(() => ({workspace: resource, loading, authorization, error,
     permissionExpired: error === PERMISSION_SNAPSHOT_EXPIRED, login, logout, refreshAuthorization}),
     [resource, loading, authorization, error, login, logout, refreshAuthorization])

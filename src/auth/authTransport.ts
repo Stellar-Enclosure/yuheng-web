@@ -97,6 +97,7 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
   const client = config && createPublicOAuthClient({...options, registrations: effectiveRegistrations, activeResource: config.activeResource,
     browserWindow: options.browserWindow ?? browser})
   let realm = registrations.find(reg => reg.id === config?.activeResource)
+  let lastSubject: string | undefined
   let callback: {url: string; popup: boolean; result: Promise<string | undefined>} | undefined
   const selection = (workspace: WorkspaceResource) => {
     if (!config) return undefined
@@ -106,11 +107,13 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
       : browser.location.origin === config.webOrigin ? realm : undefined
     return selected && config.workspaces[workspace]?.find(reg => sameRealm(reg, selected))
   }
-  const authorizeEmbedded = (reg: WorkspaceRegistration, signal?: AbortSignal) => {
+  const authorizeEmbedded = async (reg: WorkspaceRegistration, signal?: AbortSignal) => {
     const subject = browser.$wujie?.props?.resourceContext?.subject
     if (!client || !usePortalSession || !reg.embeddedPopupRedirectUri || !subject) throw invalid()
     client.selectResource(reg.id)
-    return client.authorizeSilently(reg.id, signal, subject)
+    const renewed = await client.authorizeSilently(reg.id, signal, subject)
+    lastSubject = renewed.subject
+    return renewed
   }
   const takeGrant = (workspace: WorkspaceResource) => {
     const context = new AuthRequestContext()
@@ -123,7 +126,27 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
       isConfigured: () => Boolean(selection(workspace)),
       identity: async (signal?: AbortSignal) => {
         const reg = selection(workspace)
-        return reg && (embedded() ? authorizeEmbedded(reg, signal) : client?.identity(reg.id))
+        const current = reg ? (embedded() ? await authorizeEmbedded(reg, signal) : client?.identity(reg.id)) : undefined
+        if (current) lastSubject = current.subject
+        return current
+      },
+      recoverUnauthorized: async (signal?: AbortSignal): Promise<boolean> => {
+        const reg = selection(workspace)
+        if (!client || !reg) return false
+        const expectedSubject = embedded()
+          ? browser.$wujie?.props?.resourceContext?.subject
+          : lastSubject ?? client.identity(reg.id)?.subject
+        if (!expectedSubject) return false
+        try {
+          const renewed = await client.authorizeSilently(reg.id, signal, expectedSubject)
+          lastSubject = renewed.subject
+          return true
+        } catch (error) {
+          if (error instanceof PublicOAuthError && error.code === 'AUTHORITY_UNAVAILABLE') {
+            throw new ApiError('授权服务暂不可用，请稍后重试', 503, 'AUTHORITY_UNAVAILABLE', {retryable: true})
+          }
+          return false
+        }
       },
       authority: (): ResourceRequestAuthority => {
         const reg = selection(workspace)
@@ -190,6 +213,8 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
         const completed = await client.completeRedirect(url)
         realm = registrations.find(reg => sameRealm(reg, completed.identity) && reg.clientId === completed.identity.clientId
           && reg.resource === completed.identity.resource)
+        lastSubject = completed.identity.subject
+        if (realm) client.enableSilentRenewal(realm.id)
         return completed.returnTo
       })()
       callback = {url, popup, result}
@@ -199,6 +224,7 @@ export function createWorkspaceAuth(text: string | undefined, base: string, brow
     },
     logout: (sso = false) => {
       callback = undefined
+      lastSubject = undefined
       if (client) client.logout({sso})
       else for (const workspace of workspaces) authorization[workspace].context.invalidate()
     },
@@ -223,8 +249,23 @@ export const subscribeAuthorizationFailure = (resource: WorkspaceResource, liste
 
 export const createWorkspaceTransport = (resource: WorkspaceResource, fetcher = fetchCurrent) => ({
   async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const authority = workspaceAuth[resource].authority()
-    const transport = createHttpClient({baseUrl: authority.apiBaseUrl, authority, fetch: fetcher,
+    const grant = workspaceAuth[resource]
+    const authority = grant.authority()
+    const fetchWithRecovery: typeof fetch = async (input, options) => {
+      const response = await fetcher(input, options)
+      if (response.status === 401 && grant.recoverUnauthorized) {
+        const recovered = await grant.recoverUnauthorized(options?.signal ?? undefined)
+        options?.signal?.throwIfAborted()
+        if (recovered) {
+          void response.body?.cancel()
+          const retryHeaders = new Headers(options?.headers)
+          retryHeaders.set('Authorization', grant.authority().authorizationHeader())
+          return fetcher(input, {...options, headers: retryHeaders})
+        }
+      }
+      return response
+    }
+    const transport = createHttpClient({baseUrl: authority.apiBaseUrl, authority, fetch: fetchWithRecovery,
       onAuthError: status => invalidation.get(resource)?.forEach(listener => listener(status))})
     return transport.request<T>(path, init)
   },
