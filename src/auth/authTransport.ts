@@ -2,6 +2,7 @@ import {ApiError, AuthRequestContext, createHttpClient, createPublicOAuthClient,
   type PublicOAuthClientOptions, type PublicOAuthRegistration, type ResourceRequestAuthority} from '@stellar-enclosure/stellar-enclosure-web-shared'
 import type {WorkspaceResource} from './workspaceResource'
 import {runtimeOAuthConfig} from '../runtimeConfig'
+import {readTianquanAccessToken} from './tianquanSession'
 
 export const LOGIN_CALLBACK = '/auth/oidc/callback/:registrationId'
 export const POPUP_CALLBACK = '/auth/oidc/popup/:registrationId'
@@ -247,8 +248,50 @@ export const subscribeAuthorizationFailure = (resource: WorkspaceResource, liste
   return () => { listeners.delete(listener) }
 }
 
+let tianquanSessionActive = false
+export const setTianquanSessionActive = (active: boolean): void => {
+  tianquanSessionActive = active
+}
+export const isTianquanSessionActive = (): boolean => tianquanSessionActive
+
+function tianquanApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_BASE_PATH ?? import.meta.env.BASE_URL ?? '/').replace(/\/$/, '')
+  return configured === '' || configured === '/' ? '' : configured
+}
+
 export const createWorkspaceTransport = (resource: WorkspaceResource, fetcher = fetchCurrent) => ({
   async request<T>(path: string, init?: RequestInit): Promise<T> {
+    if (resource === 'yuheng' && tianquanSessionActive) {
+      const token = readTianquanAccessToken()
+      if (!token) {
+        invalidation.get(resource)?.forEach(listener => listener(401))
+        throw new ApiError('请先登录星垣工作台', 401, 'AUTHENTICATION_REQUIRED', {retryable: false})
+      }
+      const headers = new Headers(init?.headers)
+      headers.set('Authorization', `Bearer ${token}`)
+      if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+      const response = await fetcher(`${tianquanApiBaseUrl()}${path}`, {
+        ...init,
+        headers,
+        credentials: 'same-origin',
+      })
+      if (!response.ok) {
+        if (response.status === 401) {
+          invalidation.get(resource)?.forEach(listener => listener(401))
+        }
+        throw new ApiError(
+          `HTTP ${response.status}`,
+          response.status,
+          `HTTP_${response.status}`,
+          {retryable: response.status === 429 || response.status >= 500},
+        )
+      }
+      if (response.status === 204) {
+        return undefined as T
+      }
+      const text = await response.text()
+      return (text ? JSON.parse(text) : undefined) as T
+    }
     const grant = workspaceAuth[resource]
     const authority = grant.authority()
     const fetchWithRecovery: typeof fetch = async (input, options) => {

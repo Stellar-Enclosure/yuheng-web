@@ -266,6 +266,8 @@ const createWorkbenchRoutes = (
             element: <AdminLayout><RequireAuth><Outlet /></RequireAuth></AdminLayout>,
             errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
             children: [
+              {index: true, element: <Navigate replace to="/dashboard" />},
+              {path: 'workbench', element: <Navigate replace to="/dashboard" />},
               {path: '__workbench/idle', element: null},
               ...businessChildren,
             ],
@@ -347,14 +349,16 @@ export const App = () => {
               }
               return {ok: true}
             }
-            const matched = matchYuhengRoute(presentation.target.path)
+            const rawPath = presentation.target.path
+            const resolvedPath = !rawPath || rawPath === '/' || rawPath === '/workbench' ? '/dashboard' : rawPath
+            const matched = matchYuhengRoute(resolvedPath)
             if (!matched) {
               return {ok: false, code: 'NOT_FOUND'}
             }
             if (!authorized || !canAccessYuhengRoute(permission, matched.route)) {
               return {ok: false, code: 'DENIED'}
             }
-            await navigateFromHost(`${presentation.target.path}${presentation.target.search}`)
+            await navigateFromHost(`${resolvedPath}${presentation.target.search}`)
             return {ok: true}
           },
           requestNavRef,

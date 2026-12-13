@@ -4,7 +4,19 @@ import type {PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web
 import {useQueryClient} from '@tanstack/react-query'
 import {isPermissionSnapshot, snapshotContext, type PermissionSnapshot, type PermissionSnapshotContext} from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import type {WorkspaceResource} from './workspaceResource'
-import {subscribeAuthorizationFailure, workspaceAuth, workspaceOAuth, workspaceTransport} from './authTransport'
+import {
+  isTianquanSessionActive,
+  setTianquanSessionActive,
+  subscribeAuthorizationFailure,
+  workspaceAuth,
+  workspaceOAuth,
+  workspaceTransport,
+} from './authTransport'
+import {
+  readTianquanAccessToken,
+  TIANQUAN_SESSION_ISSUER,
+  TIANQUAN_YUHENG_PERMS,
+} from './tianquanSession'
 
 export const gatewayAuth = workspaceAuth.yuheng
 export const httpClient = workspaceTransport.yuheng
@@ -28,6 +40,71 @@ const AuthContext = createContext<AuthState | undefined>(undefined)
 const PERMISSION_SNAPSHOT_EXPIRED = '页面权限已过期'
 const SILENT_RENEW_LEAD_MS = 15_000
 
+async function loadTianquanSessionAuthorization(
+  requestEpoch: number,
+  signal?: AbortSignal,
+): Promise<WorkspaceAuthorization | null> {
+  const token = readTianquanAccessToken()
+  if (!token) return null
+  const resp = await fetch('/tianquan/api/v1/tianquan/me/permissions', {
+    headers: {Authorization: `Bearer ${token}`, Accept: 'application/json'},
+    signal,
+  })
+  if (!resp.ok) return null
+  const json = (await resp.json()) as {
+    success?: boolean
+    data?: {
+      tenantId?: number
+      tenantCode?: string
+      superAdmin?: boolean
+      userId?: number
+      username?: string
+      realName?: string
+      subscribedApps?: string[]
+    }
+  }
+  const me = json.data
+  if (!json.success || !me || !me.tenantId) return null
+  const canEnterYuheng = Boolean(me.superAdmin) || (me.subscribedApps ?? []).includes('yuheng')
+  if (!canEnterYuheng) return null
+  const tenantId = String(me.tenantId)
+  const subject = (me.username || me.realName || (me.userId ? `user-${me.userId}` : 'user')).trim().slice(0, 256) || 'user'
+  const expiresAt = Date.now() + 8 * 3600 * 1000
+  const scope = runtimePermissionScope(import.meta.env.VITE_PERMISSION_NAMESPACE, import.meta.env.VITE_PERMISSION_ENVIRONMENT)
+  const identity: PublicOAuthIdentity = {
+    issuer: TIANQUAN_SESSION_ISSUER,
+    subject,
+    tenantId,
+    clientId: 'yuheng-web',
+    resource: window.location.origin,
+    accessExpiresAt: expiresAt,
+  }
+  const snapshot: PermissionSnapshot = {
+    issuer: TIANQUAN_SESSION_ISSUER,
+    subject,
+    catalogScope: {
+      catalogScopeId: tenantId,
+      tenantId,
+      businessCode: 'xingyuan',
+      applicationCode: 'yuheng',
+      namespaceCode: scope.namespace || 'default',
+      environment: scope.environment || 'test',
+    },
+    catalogVersion: '1',
+    authVersion: '1',
+    policyVersion: '1',
+    activeRoleContext: {applicationCode: 'yuheng', rootRoleIds: ['1'], effectiveRoleIds: ['1']},
+    permissionCodes: [...TIANQUAN_YUHENG_PERMS],
+    snapshotExpiresAt: new Date(expiresAt).toISOString(),
+  }
+  return {
+    identity,
+    snapshot,
+    binding: snapshotContext(snapshot, requestEpoch),
+    user: {id: subject, tenantId, identitySub: subject},
+  }
+}
+
 type WorkspaceAuthProps = PropsWithChildren<{resource?: WorkspaceResource}>
 export const AuthProvider = ({children, resource = 'yuheng'}: WorkspaceAuthProps) =>
   <WorkspaceAuthProvider key={resource} resource={resource}>{children}</WorkspaceAuthProvider>
@@ -44,6 +121,7 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
   const clearAuthorization = useCallback(() => {
     generation.current += 1
     pending.current?.abort()
+    setTianquanSessionActive(false)
     queryClient.clear()
     setAuthorization(undefined)
     setLoading(false)
@@ -57,6 +135,22 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
     setError(undefined)
     const capture = authClient.context.capture(controller.signal)
     try {
+      if (resource === 'yuheng') {
+        try {
+          const tianquan = await loadTianquanSessionAuthorization(capture.epoch, capture.signal)
+          capture.assertCurrent()
+          if (tianquan && serial === generation.current) {
+            setTianquanSessionActive(true)
+            setAuthorization(tianquan)
+            return
+          }
+        } catch (tianquanFailure) {
+          if (tianquanFailure instanceof DOMException && tianquanFailure.name === 'AbortError') {
+            throw tianquanFailure
+          }
+          // Fall back to standard OAuth2 gateway auth below
+        }
+      }
       const identity = await authClient.identity(capture.signal)
       capture.assertCurrent()
       if (serial !== generation.current || !identity) return
@@ -137,6 +231,14 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
     const capture = authClient.context.capture(controller.signal)
     if (capture.epoch !== expectedEpoch) return
     try {
+      if (resource === 'yuheng' && isTianquanSessionActive()) {
+        const tianquan = await loadTianquanSessionAuthorization(capture.epoch, capture.signal)
+        capture.assertCurrent()
+        if (expectedGeneration !== generation.current || !tianquan) return
+        latestExpiresAt.current = Date.parse(tianquan.snapshot.snapshotExpiresAt)
+        setAuthorization(tianquan)
+        return
+      }
       const identity = await authClient.identity(capture.signal)
       capture.assertCurrent()
       if (expectedGeneration !== generation.current || !identity) return

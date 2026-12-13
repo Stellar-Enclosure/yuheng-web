@@ -12,6 +12,7 @@ import {
 } from '@stellar-enclosure/stellar-enclosure-web-shared/permissions'
 import {useAuth} from '../auth/AuthContext'
 import {workspaceTransport} from '../auth/authTransport'
+import {isTianquanSessionSnapshot} from '../auth/tianquanSession'
 import {fieldReferences, inputFields} from './fieldReferences'
 
 export const FieldCatalogContext = createContext<BackendFieldCatalog | null>(null)
@@ -44,7 +45,9 @@ const isFieldWritable = (
 
 export const FieldCatalogProvider = ({children}: PropsWithChildren) => {
   const {authorization, workspace} = useAuth()
-  const query = useQuery({queryKey: ['yuheng-field-catalog', authorization?.binding], enabled: Boolean(authorization), retry: false, staleTime: 30_000,
+  const query = useQuery({queryKey: ['yuheng-field-catalog', authorization?.binding],
+    enabled: Boolean(authorization) && !isTianquanSessionSnapshot(authorization?.snapshot),
+    retry: false, staleTime: 30_000,
     queryFn: ({signal}) => loadFieldCatalog(fieldReferences.map(reference => reference.key), async query => {
       const result = await workspaceTransport[workspace].request<{success: boolean; data: BackendFieldCatalog}>(`/api/v1/authorization/field-catalog?${query}`, {signal})
       if (result.success !== true || !result.data) throw new Error('字段目录不可用')
