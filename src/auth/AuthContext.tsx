@@ -13,7 +13,7 @@ import {
   workspaceTransport,
 } from './authTransport'
 import {
-  readTianquanAccessToken,
+  ensureTianquanAccessToken,
   TIANQUAN_SESSION_ISSUER,
   TIANQUAN_YUHENG_PERMS,
 } from './tianquanSession'
@@ -44,7 +44,7 @@ async function loadTianquanSessionAuthorization(
   requestEpoch: number,
   signal?: AbortSignal,
 ): Promise<WorkspaceAuthorization | null> {
-  const token = readTianquanAccessToken()
+  const token = await ensureTianquanAccessToken(signal)
   if (!token) return null
   const resp = await fetch('/tianquan/api/v1/tianquan/me/permissions', {
     headers: {Authorization: `Bearer ${token}`, Accept: 'application/json'},
