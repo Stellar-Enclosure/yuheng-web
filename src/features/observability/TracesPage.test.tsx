@@ -117,9 +117,9 @@ it('serializes submitted filters and resets the server page to one', async () =>
   await act(async () => {
     await vi.waitFor(() => expect(screen.getByText(pageWithNewTrace.items[0].traceId)).toBeInTheDocument())
   })
-  fireEvent.change(screen.getByLabelText('Trace ID'), { target: { value: '1234' } })
+  fireEvent.change(screen.getByRole('textbox', { name: 'Trace ID' }), { target: { value: '1234' } })
   await act(async () => {
-    fireEvent.click(screen.getByRole('button', { name: '查询' }))
+    fireEvent.click(screen.getByRole('button', { name: /查\s*询/ }))
     await Promise.resolve()
   })
 

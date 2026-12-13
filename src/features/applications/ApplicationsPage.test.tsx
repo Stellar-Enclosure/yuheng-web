@@ -146,7 +146,7 @@ describe('ApplicationsPage Tianshu identity', () => {
 
     await chooseBinding()
 
-    fireEvent.change(screen.getByLabelText('名称'), {
+    fireEvent.change(screen.getByRole('textbox', { name: '名称' }), {
       target: { value: 'Order Yuheng' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
@@ -171,7 +171,7 @@ describe('ApplicationsPage Tianshu identity', () => {
     await screen.findByText('Application / Credential')
     fireEvent.click(screen.getByRole('button', { name: '新建 Application' }))
     await chooseBinding()
-    fireEvent.change(screen.getByLabelText('名称'), {
+    fireEvent.change(screen.getByRole('textbox', { name: '名称' }), {
       target: { value: 'Order Yuheng' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))

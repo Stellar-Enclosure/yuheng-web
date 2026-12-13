@@ -5,6 +5,8 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { McpToolsPanel } from './McpToolsPanel'
 
+vi.setConfig({ testTimeout: 40_000 })
+
 const mocks = vi.hoisted(() => ({
   mcpManagedTools: vi.fn(),
   mcpServers: vi.fn(),

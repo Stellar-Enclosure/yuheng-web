@@ -124,13 +124,39 @@ export const AdminLayout = ({children}: PropsWithChildren) => {
         }
       : undefined,
     footer: { version },
+    contentStyle: {
+      height: '100%',
+      minHeight: 0,
+      display: 'flex',
+      flexDirection: 'column',
+      overflow: 'hidden',
+      padding: 12,
+      boxSizing: 'border-box',
+    },
   }
   const layoutConfig: EnterpriseLayoutConfig = embedded
     ? {...config, hideHeader: true, hideFooter: true}
     : config
 
   if (workbenchEmbedded) {
-    return content
+    return (
+      <div
+        className="yuheng-workbench-outlet"
+        style={{
+          width: '100%',
+          height: '100%',
+          minWidth: 0,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          padding: 12,
+          boxSizing: 'border-box',
+        }}
+      >
+        {content}
+      </div>
+    )
   }
 
   return (

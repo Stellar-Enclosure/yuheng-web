@@ -1,4 +1,5 @@
 import { Alert, Col, Row, Select, Space, Spin } from 'antd'
+import type { ReactNode } from 'react'
 import type { GatewayScopeBinding, Scope } from '../api/types'
 import { useGatewayScopeBindings } from '../hooks/useGatewayScopeBindings'
 import type { ScopeField } from '../hooks/scopeSearchParams'
@@ -30,6 +31,51 @@ export type GatewayScopeFilterProps = {
   value: Partial<Scope>
   required?: boolean
   onChange: (value: Partial<Scope>) => void
+}
+
+export const useGatewayScopeFilterItems = ({
+  fields,
+  value,
+  required = false,
+  onChange,
+}: GatewayScopeFilterProps): {
+  items: ReactNode[]
+  errorAlert: ReactNode | null
+  isLoading: boolean
+} => {
+  const bindings = useGatewayScopeBindings()
+  const available = bindings.data ?? []
+  const errorAlert = bindings.error ? (
+    <Alert
+      type="error"
+      showIcon
+      style={{ marginBottom: 8, flex: '0 0 auto' }}
+      title="Tianshu Scope 加载失败"
+      action={<a onClick={() => void bindings.refetch()}>重试</a>}
+    />
+  ) : null
+
+  const items = fields.map((field) => (
+    <Select
+      key={`scope-${field}`}
+      allowClear
+      style={{ width: '100%' }}
+      loading={bindings.isLoading}
+      aria-label={labels[field]}
+      placeholder={`${labels[field]}${required ? '（必选）' : ''}`}
+      value={value[field] || undefined}
+      options={optionsFor(available, value, field)}
+      onChange={(selected) => {
+        const next = { ...value, [field]: selected ?? '' }
+        fields.slice(fields.indexOf(field) + 1).forEach((later) => {
+          if (later !== field) delete next[later]
+        })
+        onChange(next)
+      }}
+    />
+  ))
+
+  return { items, errorAlert, isLoading: bindings.isLoading }
 }
 
 export const GatewayScopeFilter = ({

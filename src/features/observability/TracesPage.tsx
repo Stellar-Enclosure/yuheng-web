@@ -1,18 +1,25 @@
-import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { ReloadOutlined } from '@ant-design/icons'
+import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Form, Input, Select, Table, Typography } from 'antd'
-import { useMemo } from 'react'
+import { Alert, Button, Input, Select, Space, Typography } from 'antd'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { Scope, TraceSummary } from '../../api/types'
-import { EmptyBlock, LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
-import { GatewayScopeFilter } from '../../components/GatewayScopeFilter'
+import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
 import {
   hasRequiredScopeFields,
   readScopeSearchParams,
   writeScopeSearchParams,
 } from '../../hooks/scopeSearchParams'
+
+const protocolOptions = ['HTTP', 'RPC', 'MCP'].map((value) => ({ value, label: value }))
+const statusCategoryOptions = ['SUCCESS', 'CLIENT_ERROR', 'SERVER_ERROR', 'TIMEOUT'].map((value) => ({
+  value,
+  label: value,
+}))
+
 export const TracesPage = () => {
   const { embedded } = useEmbeddedWorkbench()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -20,116 +27,236 @@ export const TracesPage = () => {
   const requestScope = hasRequiredScopeFields(scope, ['env', 'namespace'])
     ? scope as Pick<Scope, 'env' | 'namespace'>
     : undefined
+
+  const [draftTraceId, setDraftTraceId] = useState(() => searchParams.get('traceId') ?? '')
+  const [draftProtocol, setDraftProtocol] = useState<string | undefined>(
+    () => searchParams.get('protocol') ?? undefined,
+  )
+  const [draftStatusCategory, setDraftStatusCategory] = useState<string | undefined>(
+    () => searchParams.get('statusCategory') ?? undefined,
+  )
+
   const search = useMemo(() => {
     const next = new URLSearchParams(searchParams)
     next.delete('env')
     next.delete('namespace')
     return next
   }, [searchParams])
+
   const query = useQuery({
     queryKey: ['traces', requestScope, search.toString()],
     queryFn: ({ signal }) => gatewayApi.traces(requestScope!, search, signal),
     enabled: Boolean(requestScope),
     retry: false,
   })
+
   const updateScope = (value: Partial<Scope>) => {
     const next = writeScopeSearchParams(searchParams, value, ['env', 'namespace'])
     next.set('page', '1')
     setSearchParams(next)
   }
-  const submit = (values: Record<string, unknown>) => {
+
+  const scopeFilter = useGatewayScopeFilterItems({
+    fields: ['env', 'namespace'],
+    value: scope,
+    required: true,
+    onChange: updateScope,
+  })
+
+  const applySearch = () => {
     const next = new URLSearchParams(searchParams)
-    ;['traceId', 'protocol', 'statusCategory'].forEach((key) => {
-      const value = values[key]
-      if (value === undefined || value === '') next.delete(key)
-      else next.set(key, String(value))
+    const entries: Record<string, string | undefined> = {
+      traceId: draftTraceId.trim() || undefined,
+      protocol: draftProtocol || undefined,
+      statusCategory: draftStatusCategory || undefined,
+    }
+    Object.entries(entries).forEach(([key, value]) => {
+      if (!value) next.delete(key)
+      else next.set(key, value)
     })
     next.set('page', '1')
     setSearchParams(next)
   }
 
+  const resetSearch = () => {
+    setDraftTraceId('')
+    setDraftProtocol(undefined)
+    setDraftStatusCategory(undefined)
+    const next = writeScopeSearchParams(searchParams, {}, ['env', 'namespace'])
+    ;['traceId', 'protocol', 'statusCategory', 'page', 'size'].forEach((key) => {
+      next.delete(key)
+    })
+    setSearchParams(next)
+  }
+
+  const currentPage = query.data?.page ?? Math.max(1, Number(searchParams.get('page') || 1))
+  const currentSize = query.data?.size ?? Math.max(1, Number(searchParams.get('size') || 20))
+  const total = query.data?.total ?? 0
+
   return (
-    <section style={{ width: '100%' }}>
-      {!embedded && <Typography.Title level={2}>调用观测</Typography.Title>}
+    <section
+      style={{
+        flex: '1 1 0%',
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      {!embedded && (
+        <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 12, flex: '0 0 auto' }}>
+          调用观测
+        </Typography.Title>
+      )}
+      {scopeFilter.errorAlert}
+      {requestScope && query.error && query.data && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 8, flex: '0 0 auto' }}
+          title="刷新失败，当前显示最近一次成功结果"
+          action={<Button size="small" onClick={() => void query.refetch()}>重试</Button>}
+        />
+      )}
       <WorkspaceList
         ariaLabel="调用观测"
-        filters={(
-          <>
-            <GatewayScopeFilter
-              fields={['env', 'namespace']}
-              value={scope}
-              required
-              onChange={updateScope}
-            />
-            <Form
-              layout="inline"
-              initialValues={Object.fromEntries(search)}
-              onFinish={submit}
+        preserveTableOnEmpty
+        search={{
+          onSearch: applySearch,
+          onReset: resetSearch,
+          loading: query.isFetching,
+          hiddenActiveCount: draftStatusCategory ? 1 : 0,
+          items: [
+            ...scopeFilter.items,
+            <Input
+              key="traceId"
+              allowClear
+              aria-label="Trace ID"
+              placeholder="Trace ID"
+              value={draftTraceId}
+              onChange={(event) => setDraftTraceId(event.target.value)}
+            />,
+            <Select
+              key="protocol"
+              allowClear
+              style={{ width: '100%' }}
+              aria-label="Protocol"
+              placeholder="Protocol"
+              value={draftProtocol}
+              onChange={(value) => setDraftProtocol(value)}
+              options={protocolOptions}
+            />,
+            <Select
+              key="statusCategory"
+              allowClear
+              style={{ width: '100%' }}
+              aria-label="状态"
+              placeholder="状态分类"
+              value={draftStatusCategory}
+              onChange={(value) => setDraftStatusCategory(value)}
+              options={statusCategoryOptions}
+            />,
+          ],
+        }}
+        actions={(
+          <Space wrap>
+            <Button
+              icon={<ReloadOutlined aria-hidden="true" />}
+              aria-label="刷新调用观测"
+              disabled={!requestScope}
+              loading={query.isFetching}
+              onClick={() => void query.refetch()}
             >
-              <Form.Item name="traceId" label="Trace ID"><Input allowClear /></Form.Item>
-              <Form.Item name="protocol" label="Protocol">
-                <Select allowClear style={{ width: 130 }} options={['HTTP', 'RPC', 'MCP'].map((value) => ({ value }))} />
-              </Form.Item>
-              <Form.Item name="statusCategory" label="状态">
-                <Select allowClear style={{ width: 150 }} options={['SUCCESS', 'CLIENT_ERROR', 'SERVER_ERROR', 'TIMEOUT'].map((value) => ({ value }))} />
-              </Form.Item>
-              <Form.Item><button type="submit" className="ant-btn ant-btn-primary">查询</button></Form.Item>
-            </Form>
-          </>
+              刷新
+            </Button>
+          </Space>
         )}
-        toolbar={requestScope && (
-          <Button aria-label="刷新调用观测" loading={query.isFetching} onClick={() => void query.refetch()}>刷新</Button>
-        )}
-        pageState={{ loading: false, error: undefined, empty: false }}
-        table={!requestScope ? <EmptyBlock description="请选择 Env 和 Namespace 查询范围" /> : (
-          query.isLoading && !query.data ? <LoadingBlock /> : query.error && !query.data ? <QueryFailure error={query.error} retry={() => void query.refetch()} /> : (
-            <>
-              {query.error && query.data && (
-                <Alert
-                  className="section-row"
-                  type="warning"
-                  showIcon
-                  title="刷新失败，当前显示最近一次成功结果"
-                  action={<Button onClick={() => void query.refetch()}>重试</Button>}
-                />
-              )}
-              <Table<TraceSummary>
-                className="section-row"
-                rowKey={record => record.eventId ?? record.traceId}
-                dataSource={query.data?.items ?? []}
-                locale={{emptyText: '当前查询范围没有调用摘要'}}
-                pagination={false}
-                scroll={{ x: 1280 }}
-                columns={[
-                  { title: 'Trace ID', dataIndex: 'traceId', render: (value) => <Typography.Text copyable>{value}</Typography.Text> },
-                  { title: '开始时间', dataIndex: 'startedAt' },
-                  { title: '耗时(ms)', dataIndex: 'durationMs' },
-                  { title: 'Protocol', dataIndex: 'protocol' },
-                  { title: 'Operation', dataIndex: 'operationKey' },
-                  { title: '状态', dataIndex: 'statusCategory', render: (value) => <StatusTag status={value} /> },
-                  { title: '记录的中间组件', dataIndex: 'engineInstanceId', render: value => value || '未记录中间组件' },
-                  { title: '目标服务', dataIndex: 'providerService', render: value => value || '未知' },
-                ]}
-              />
-            </>
-          )
-        )}
-        pagination={requestScope && query.data ? {
+        pageState={{
+          loading: Boolean(requestScope) && query.isLoading && !query.data,
+          error: requestScope && query.error && !query.data ? query.error : null,
+          empty: false,
+          onRetry: () => void query.refetch(),
+        }}
+        pagination={{
           mode: 'page',
-          current: query.data.page,
-          pageSize: query.data.size,
-          total: query.data.total,
-          showSizeChanger: false,
-          onChange: (nextPage) => {
+          current: currentPage,
+          pageSize: currentSize,
+          total,
+          showSizeChanger: Boolean(requestScope),
+          pageSizeOptions: [10, 20, 50],
+          onChange: (nextPage, nextSize) => {
+            if (!requestScope) return
             const next = new URLSearchParams(searchParams)
-            next.set('page', String(nextPage))
+            if (nextSize !== currentSize) {
+              next.set('size', String(nextSize))
+              next.set('page', '1')
+            } else {
+              next.set('page', String(nextPage))
+            }
             setSearchParams(next)
           },
-        } : undefined}
+        }}
         footer={(
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            可用同一个 Trace ID 关联 Cilium、目标服务与 MCP 适配器的观测。列表显示管理接口已记录的调用摘要。
-          </Typography.Paragraph>
+          <Space size="middle" wrap>
+            <span>共 <strong>{total.toLocaleString('zh-CN')}</strong> 条</span>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              可用同一个 Trace ID 关联 Cilium、目标服务与 MCP 适配器的观测。列表显示管理接口已记录的调用摘要。
+            </Typography.Text>
+          </Space>
+        )}
+        table={(
+          <WorkspaceTable<TraceSummary>
+            rowKey={record => record.eventId ?? record.traceId}
+            loading={Boolean(requestScope) && query.isLoading && !query.data}
+            dataSource={requestScope ? (query.data?.items ?? []) : []}
+            locale={{ emptyText: !requestScope ? '请选择 Env 和 Namespace 查询范围' : '当前查询范围没有调用摘要' }}
+            columns={[
+              {
+                title: 'Trace ID',
+                dataIndex: 'traceId',
+                fieldType: 'text',
+                width: 240,
+                mono: true,
+                render: (value: string) => <Typography.Text copyable>{value}</Typography.Text>,
+              },
+              { title: '开始时间', dataIndex: 'startedAt', fieldType: 'datetime', width: 185, mono: true },
+              { title: '耗时(ms)', dataIndex: 'durationMs', fieldType: 'number', align: 'right', width: 105, mono: true },
+              {
+                title: 'Protocol',
+                dataIndex: 'protocol',
+                fieldType: 'enum',
+                width: 110,
+                filterOptions: protocolOptions,
+              },
+              { title: 'Operation', dataIndex: 'operationKey', fieldType: 'text', width: 240, mono: true },
+              {
+                title: '状态',
+                dataIndex: 'statusCategory',
+                fieldType: 'enum',
+                width: 130,
+                filterOptions: statusCategoryOptions,
+                render: (value: string) => <StatusTag status={value} />,
+              },
+              {
+                title: '记录的中间组件',
+                dataIndex: 'engineInstanceId',
+                fieldType: 'text',
+                width: 220,
+                mono: true,
+                render: (value?: string | null) => value || '未记录中间组件',
+              },
+              {
+                title: '目标服务',
+                dataIndex: 'providerService',
+                fieldType: 'text',
+                width: 200,
+                mono: true,
+                render: (value?: string | null) => value || '未知',
+              },
+            ]}
+          />
         )}
       />
     </section>

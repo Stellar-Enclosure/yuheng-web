@@ -390,7 +390,7 @@ const DraftPageInner = ({
   if (draft.isLoading) return <LoadingBlock />
   if (draft.error || !draft.data) return <QueryFailure error={draft.error} />
   return (
-    <section style={{ width: '100%' }}>
+    <section style={{ width: '100%', flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }}>
       {!embedded && <Typography.Title level={2}>Draft 工作区</Typography.Title>}
       <Space direction="vertical" className="full-width">
         <Alert

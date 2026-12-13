@@ -28,7 +28,7 @@ export const GatewayGroupDetailPage = () => {
     : outcome === 'SUCCESS' ? '发布目标已取得对应集群证据'
     : outcome === 'DANGER' ? '发布未收敛，请查看状态与原因'
     : '尚待当前集群证据'
-  return <section style={{ width: '100%' }}>
+  return <section style={{ width: '100%', flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }}>
     {!embedded && <Typography.Title level={2}>{group.data.displayName}</Typography.Title>}
     <Space direction="vertical" size="large" className="full-width">
       <Card title="分组配置">

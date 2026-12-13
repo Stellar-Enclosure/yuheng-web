@@ -1,6 +1,7 @@
-import { useEmbeddedWorkbench, useWorkbenchLeaveGuard } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {useWritableFields} from '../../permissions/FieldCatalog'
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench, useWorkbenchLeaveGuard } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { useWritableFields } from '../../permissions/FieldCatalog'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
   Button,
@@ -17,9 +18,9 @@ import {
   Tag,
   Typography,
 } from 'antd'
-import {useState} from 'react'
-import {useSearchParams} from 'react-router-dom'
-import {GatewayApiError} from '../../api/client'
+import { useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
+import { GatewayApiError } from '../../api/client'
 import {
   embeddingRoutesRejected,
   llmApi,
@@ -33,8 +34,8 @@ import {
   type LlmModelCommand,
   type LlmModelRoute,
 } from '../../api/llm'
-import {useCapability} from '../../app/capabilities'
-import {EmptyBlock, LoadingBlock, QueryFailure} from '../../components/QueryState'
+import { useCapability } from '../../app/capabilities'
+import { EmptyBlock, LoadingBlock, QueryFailure } from '../../components/QueryState'
 
 const isForbidden = (error: unknown): boolean =>
   error instanceof GatewayApiError && error.status === 403
@@ -105,32 +106,68 @@ export const LlmConfigurationPage = () => {
   const queryClient = useQueryClient()
   const canWriteFieldsWritable = useWritableFields('LlmChannelCommandDTO', 'LlmModelCommandDTO', 'LlmRouteBindingDTO')
   const canWrite = useCapability('yuheng.button.LlmConfigurationPage.canWrite') && canWriteFieldsWritable
-  const [channelDraft, setChannelDraft] = useState<{open: boolean; original?: LlmChannel}>({open: false})
-  const [modelDraft, setModelDraft] = useState<{open: boolean; original?: LlmModel}>({open: false})
+  const [channelDraft, setChannelDraft] = useState<{ open: boolean; original?: LlmChannel }>({ open: false })
+  const [modelDraft, setModelDraft] = useState<{ open: boolean; original?: LlmModel }>({ open: false })
   const [channelForm] = Form.useForm<ChannelForm>()
   const [modelForm] = Form.useForm<ModelForm>()
   const [embeddingRouteRejected, setEmbeddingRouteRejected] = useState(false)
 
+  const [channelPage, setChannelPage] = useState(1)
+  const [channelPageSize, setChannelPageSize] = useState(20)
+  const [channelDraftKeyword, setChannelDraftKeyword] = useState('')
+  const [channelKeyword, setChannelKeyword] = useState('')
+  const [channelDeployment, setChannelDeployment] = useState<string | undefined>()
+  const [channelProtocol, setChannelProtocol] = useState<string | undefined>()
+  const [channelEnabled, setChannelEnabled] = useState<boolean | undefined>()
+
+  const [modelPage, setModelPage] = useState(1)
+  const [modelPageSize, setModelPageSize] = useState(20)
+  const [modelDraftKeyword, setModelDraftKeyword] = useState('')
+  const [modelKeyword, setModelKeyword] = useState('')
+  const [modelKind, setModelKind] = useState<string | undefined>()
+  const [modelEnabled, setModelEnabled] = useState<boolean | undefined>()
+
   const channels = useQuery({
-    queryKey: ['llm', 'channels'],
-    queryFn: ({signal}) => llmApi.channels(1, 20, signal),
+    queryKey: ['llm', 'channels', channelPage, channelPageSize],
+    queryFn: ({ signal }) => llmApi.channels(channelPage, channelPageSize, signal),
   })
   const models = useQuery({
-    queryKey: ['llm', 'models'],
-    queryFn: ({signal}) => llmApi.models(1, 20, signal),
+    queryKey: ['llm', 'models', modelPage, modelPageSize],
+    queryFn: ({ signal }) => llmApi.models(modelPage, modelPageSize, signal),
   })
+
+  const filteredChannels = useMemo(() => {
+    const list = channels.data?.items ?? []
+    const needle = channelKeyword.trim().toLowerCase()
+    return list.filter((item) =>
+      (!channelDeployment || item.deployment === channelDeployment)
+        && (!channelProtocol || item.protocol === channelProtocol)
+        && (channelEnabled === undefined || item.enabled === channelEnabled)
+        && (!needle || `${item.key} ${item.name} ${item.baseUrl}`.toLowerCase().includes(needle)),
+    )
+  }, [channelDeployment, channelEnabled, channelKeyword, channelProtocol, channels.data])
+
+  const filteredModels = useMemo(() => {
+    const list = models.data?.items ?? []
+    const needle = modelKeyword.trim().toLowerCase()
+    return list.filter((item) =>
+      (!modelKind || item.kind === modelKind)
+        && (modelEnabled === undefined || item.enabled === modelEnabled)
+        && (!needle || `${item.key} ${item.name} ${item.embeddingSpaceId ?? ''}`.toLowerCase().includes(needle)),
+    )
+  }, [modelEnabled, modelKeyword, modelKind, models.data])
 
   const refreshConfig = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({queryKey: ['llm', 'channels']}),
-      queryClient.invalidateQueries({queryKey: ['llm', 'models']}),
+      queryClient.invalidateQueries({ queryKey: ['llm', 'channels'] }),
+      queryClient.invalidateQueries({ queryKey: ['llm', 'models'] }),
     ])
   }
   // 403 与登出一致：清除已读取的配置投影，不留可继续浏览的快照。
-  const clearSensitiveCache = () => queryClient.removeQueries({queryKey: ['llm']})
+  const clearSensitiveCache = () => queryClient.removeQueries({ queryKey: ['llm'] })
 
   const saveChannel = useMutation({
-    mutationFn: ({values, original}: {values: ChannelForm; original?: LlmChannel}) => {
+    mutationFn: ({ values, original }: { values: ChannelForm; original?: LlmChannel }) => {
       const command: LlmChannelCommand = {
         key: values.key.trim(),
         name: values.name.trim(),
@@ -151,7 +188,7 @@ export const LlmConfigurationPage = () => {
     },
     retry: false,
     onSuccess: async () => {
-      setChannelDraft({open: false})
+      setChannelDraft({ open: false })
       await refreshConfig()
     },
     onError: (error) => {
@@ -159,7 +196,7 @@ export const LlmConfigurationPage = () => {
     },
   })
   const toggleChannel = useMutation({
-    mutationFn: ({channel, enabled}: {channel: LlmChannel; enabled: boolean}) =>
+    mutationFn: ({ channel, enabled }: { channel: LlmChannel; enabled: boolean }) =>
       llmApi.replaceChannel(channel.key, {
         key: channel.key,
         name: channel.name,
@@ -182,7 +219,7 @@ export const LlmConfigurationPage = () => {
     },
   })
   const saveModel = useMutation({
-    mutationFn: ({values, original}: {values: ModelForm; original?: LlmModel}) => {
+    mutationFn: ({ values, original }: { values: ModelForm; original?: LlmModel }) => {
       const command: LlmModelCommand = {
         key: values.key.trim(),
         name: values.name.trim(),
@@ -202,7 +239,7 @@ export const LlmConfigurationPage = () => {
     },
     retry: false,
     onSuccess: async () => {
-      setModelDraft({open: false})
+      setModelDraft({ open: false })
       setEmbeddingRouteRejected(false)
       await refreshConfig()
     },
@@ -218,7 +255,7 @@ export const LlmConfigurationPage = () => {
       return
     }
     setEmbeddingRouteRejected(false)
-    saveModel.mutate({values, original: modelDraft.original})
+    saveModel.mutate({ values, original: modelDraft.original })
   }
 
   useWorkbenchLeaveGuard(activeTabKey ?? '["yuheng","yuheng.page.llm.configuration"]', {
@@ -241,235 +278,471 @@ export const LlmConfigurationPage = () => {
   const editingEmbedding = modelDraft.original?.kind === 'EMBEDDING'
 
   return (
-    <Space direction="vertical" size="middle" style={{width: '100%'}}>
+    <section
+      style={{
+        flex: '1 1 0%',
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       {!embedded && (
-        <Typography.Title level={2} style={{marginBottom: 0}}>
+        <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 8, flex: '0 0 auto' }}>
           模型网关配置
         </Typography.Title>
       )}
       <Alert
         type="info"
         showIcon
+        style={{ marginBottom: 8, flex: '0 0 auto' }}
         title="模型执行状态未知"
         description="此处管理渠道、模型及其配置版本。模型请求由独立的模型接入服务处理，配置列表未提供执行服务的加载观测。"
       />
       <Tabs
         activeKey={tab}
-        onChange={(next) => setSearchParams({tab: next})}
+        onChange={(next) => setSearchParams({ tab: next })}
+        style={{ flex: '0 0 auto', marginBottom: 0 }}
+        tabBarStyle={{ marginBottom: 8 }}
         items={[
-          {
-            key: 'channels',
-            label: '渠道',
-            children: (
-              <Space direction="vertical" size="middle" style={{width: '100%'}}>
-                <Space wrap>
-                  <Button
-                    type="primary"
-                    disabled={!canWrite || saveChannel.isPending}
-                    title={canWrite ? undefined : '缺少 yuheng:llm:write 能力'}
-                    onClick={() => {
-                      setChannelDraft({open: true})
-                      channelForm.setFieldsValue(channelToForm())
-                    }}
-                  >
-                    新建渠道
-                  </Button>
-                  <Button onClick={() => void channels.refetch()}>刷新渠道</Button>
-                </Space>
-                {channelError && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    title={channelError instanceof Error ? channelError.message : '保存渠道失败'}
-                    description={isConflict(channelError)
-                      ? '渠道版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
-                      : undefined}
-                    action={<Button size="small" onClick={() => void channels.refetch()}>刷新比较</Button>}
-                  />
-                )}
-                <Table<LlmChannel>
-                  rowKey="key"
-                  dataSource={channels.data.items}
-                  pagination={false}
-                  locale={{emptyText: <EmptyBlock description="暂无渠道配置" />}}
-                  columns={[
-                    {title: '渠道键', dataIndex: 'key'},
-                    {title: '名称', dataIndex: 'name'},
-                    {
-                      title: '部署',
-                      dataIndex: 'deployment',
-                      render: (value: string) => <Tag>{value}</Tag>,
-                    },
-                    {title: '协议', dataIndex: 'protocol'},
-                    {title: '根地址', dataIndex: 'baseUrl'},
-                    {
-                      title: '密钥引用',
-                      dataIndex: 'secretRef',
-                      render: (value: string | null) => value ?? '无认证',
-                    },
-                    {
-                      title: '超时（连接/头/空闲/总）',
-                      render: (_, record) =>
-                        `${record.connectTimeoutMs}/${record.headerTimeoutMs}/${record.idleTimeoutMs}/${record.totalTimeoutMs} ms`,
-                    },
-                    {title: '并发', dataIndex: 'maxConcurrent'},
-                    {
-                      title: '配置状态',
-                      render: (_, record) => (
-                        <Tag>{record.enabled ? '已启用' : '已停用'}</Tag>
-                      ),
-                    },
-                    {title: '版本', dataIndex: 'revision'},
-                    {
-                      title: '操作',
-                      render: (_, record) => (
-                        <Space wrap>
-                          <Button
-                            size="small"
-                            disabled={!canWrite}
-                            onClick={() => {
-                              setChannelDraft({open: true, original: record})
-                              channelForm.setFieldsValue(channelToForm(record))
-                            }}
-                          >
-                            编辑渠道
-                          </Button>
-                          <Button
-                            size="small"
-                            disabled={!canWrite || toggleChannel.isPending}
-                            onClick={() => toggleChannel.mutate({
-                              channel: record,
-                              enabled: !record.enabled,
-                            })}
-                          >
-                            {record.enabled ? '停用渠道' : '启用渠道'}
-                          </Button>
-                        </Space>
-                      ),
-                    },
-                  ]}
-                />
-              </Space>
-            ),
-          },
-          {
-            key: 'models',
-            label: '模型映射',
-            children: (
-              <Space direction="vertical" size="middle" style={{width: '100%'}}>
-                <Space wrap>
-                  <Button
-                    type="primary"
-                    disabled={!canWrite || saveModel.isPending}
-                    onClick={() => {
-                      setModelDraft({open: true})
-                      setEmbeddingRouteRejected(false)
-                      modelForm.setFieldsValue(modelToForm())
-                    }}
-                  >
-                    新建模型 alias
-                  </Button>
-                  <Button onClick={() => void models.refetch()}>刷新模型</Button>
-                </Space>
-                {saveModel.isError && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    title={saveModel.error instanceof Error ? saveModel.error.message : '保存模型失败'}
-                    description={isConflict(saveModel.error)
-                      ? '模型版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
-                      : undefined}
-                    action={<Button size="small" onClick={() => void models.refetch()}>刷新比较</Button>}
-                  />
-                )}
-                <Table<LlmModel>
-                  rowKey="key"
-                  dataSource={models.data.items}
-                  pagination={false}
-                  locale={{emptyText: <EmptyBlock description="暂无模型 alias" />}}
-                  expandable={{
-                    expandedRowRender: (record) => (
-                      <Table<LlmModelRoute>
-                        size="small"
-                        rowKey={(route) => `${route.channelKey}:${route.upstreamModel}`}
-                        dataSource={record.routes}
-                        pagination={false}
-                        columns={[
-                          {title: '渠道', dataIndex: 'channelKey'},
-                          {title: '上游模型', dataIndex: 'upstreamModel'},
-                          {
-                            title: '能力',
-                            dataIndex: 'capabilities',
-                            render: (values: string[]) => values.map((value) => <Tag key={value}>{value}</Tag>),
-                          },
-                          {title: '优先级', dataIndex: 'priority'},
-                          {title: '权重', dataIndex: 'weight'},
-                        ]}
-                      />
-                    ),
-                  }}
-                  columns={[
-                    {title: '模型 alias', dataIndex: 'key'},
-                    {title: '名称', dataIndex: 'name'},
-                    {
-                      title: '类型',
-                      dataIndex: 'kind',
-                      render: (value: string) => <Tag>{value}</Tag>,
-                    },
-                    {
-                      title: '入口协议',
-                      dataIndex: 'protocols',
-                      render: (values: string[]) => values.map((value) => <Tag key={value}>{value}</Tag>),
-                    },
-                    {
-                      title: '嵌入空间',
-                      render: (_, record) => (record.kind === 'EMBEDDING'
-                        ? `${record.embeddingSpaceId ?? '—'} · ${record.dimensions ?? '—'} 维（不可原地更换）`
-                        : '—'),
-                    },
-                    {
-                      title: '可调用服务',
-                      dataIndex: 'allowedSubjects',
-                      render: (values: string[]) => values.join('、') || '—',
-                    },
-                    {
-                      title: '路由数',
-                      render: (_, record) => record.routes.length,
-                    },
-                    {
-                      title: '配置状态',
-                      render: (_, record) => <Tag>{record.enabled ? '已启用' : '已停用'}</Tag>,
-                    },
-                    {title: '版本', dataIndex: 'revision'},
-                    {
-                      title: '操作',
-                      render: (_, record) => (
-                        <Button
-                          size="small"
-                          disabled={!canWrite}
-                          onClick={() => {
-                            setModelDraft({open: true, original: record})
-                            setEmbeddingRouteRejected(false)
-                            modelForm.setFieldsValue(modelToForm(record))
-                          }}
-                        >
-                          编辑模型
-                        </Button>
-                      ),
-                    },
-                  ]}
-                />
-              </Space>
-            ),
-          },
+          { key: 'channels', label: '渠道' },
+          { key: 'models', label: '模型映射' },
         ]}
       />
+      {tab === 'channels' ? (
+        <>
+          {channelError && (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 8, flex: '0 0 auto' }}
+              title={channelError instanceof Error ? channelError.message : '保存渠道失败'}
+              description={isConflict(channelError)
+                ? '渠道版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
+                : undefined}
+              action={<Button size="small" onClick={() => void channels.refetch()}>刷新比较</Button>}
+            />
+          )}
+          <WorkspaceList
+            ariaLabel="渠道配置"
+            preserveTableOnEmpty
+            search={{
+              onSearch: () => setChannelKeyword(channelDraftKeyword.trim()),
+              onReset: () => {
+                setChannelDraftKeyword('')
+                setChannelKeyword('')
+                setChannelDeployment(undefined)
+                setChannelProtocol(undefined)
+                setChannelEnabled(undefined)
+              },
+              loading: channels.isFetching,
+              items: [
+                <Input
+                  key="keyword"
+                  allowClear
+                  aria-label="搜索渠道"
+                  placeholder="渠道键 / 名称 / 根地址"
+                  value={channelDraftKeyword}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setChannelDraftKeyword(value)
+                    if (!value) setChannelKeyword('')
+                  }}
+                />,
+                <Select
+                  key="deployment"
+                  allowClear
+                  style={{ width: '100%' }}
+                  aria-label="部署过滤"
+                  placeholder="部署模式"
+                  value={channelDeployment}
+                  onChange={(value) => setChannelDeployment(value)}
+                  options={llmDeploymentValues.map((value) => ({ value, label: value }))}
+                />,
+                <Select
+                  key="protocol"
+                  allowClear
+                  style={{ width: '100%' }}
+                  aria-label="协议过滤"
+                  placeholder="协议"
+                  value={channelProtocol}
+                  onChange={(value) => setChannelProtocol(value)}
+                  options={llmProtocolValues.map((value) => ({ value, label: value }))}
+                />,
+                <Select
+                  key="enabled"
+                  allowClear
+                  style={{ width: '100%' }}
+                  aria-label="渠道状态过滤"
+                  placeholder="配置状态"
+                  value={channelEnabled}
+                  onChange={(value) => setChannelEnabled(value)}
+                  options={[
+                    { value: true, label: '已启用' },
+                    { value: false, label: '已停用' },
+                  ]}
+                />,
+              ],
+            }}
+            actions={(
+              <Space wrap>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  disabled={!canWrite || saveChannel.isPending}
+                  title={canWrite ? undefined : '缺少 yuheng:llm:write 能力'}
+                  onClick={() => {
+                    setChannelDraft({ open: true })
+                    channelForm.setFieldsValue(channelToForm())
+                  }}
+                >
+                  新建渠道
+                </Button>
+                <Button icon={<ReloadOutlined aria-hidden="true" />} loading={channels.isFetching} onClick={() => void channels.refetch()}>
+                  刷新渠道
+                </Button>
+              </Space>
+            )}
+            pageState={{ loading: false, error: null, empty: false }}
+            pagination={{
+              mode: 'page',
+              current: channels.data.page ?? channelPage,
+              pageSize: channels.data.size ?? channelPageSize,
+              total: channels.data.total,
+              showSizeChanger: true,
+              pageSizeOptions: [10, 20, 50],
+              onChange: (nextPage, nextSize) => {
+                if (nextSize !== channelPageSize) {
+                  setChannelPageSize(nextSize)
+                  setChannelPage(1)
+                } else {
+                  setChannelPage(nextPage)
+                }
+              },
+            }}
+            table={(
+              <WorkspaceTable<LlmChannel>
+                rowKey="key"
+                loading={channels.isFetching}
+                dataSource={filteredChannels}
+                locale={{ emptyText: <EmptyBlock description="暂无渠道配置" /> }}
+                columns={[
+                  { title: '渠道键', dataIndex: 'key', fieldType: 'text', width: 150, mono: true },
+                  { title: '名称', dataIndex: 'name', fieldType: 'text', width: 160, strong: true },
+                  {
+                    title: '部署',
+                    dataIndex: 'deployment',
+                    fieldType: 'enum',
+                    width: 110,
+                    filterOptions: llmDeploymentValues.map((value) => ({ value, label: value })),
+                    render: (value: string) => <Tag style={{ margin: 0 }}>{value}</Tag>,
+                  },
+                  {
+                    title: '协议',
+                    dataIndex: 'protocol',
+                    fieldType: 'enum',
+                    width: 170,
+                    filterOptions: llmProtocolValues.map((value) => ({ value, label: value })),
+                  },
+                  { title: '根地址', dataIndex: 'baseUrl', fieldType: 'text', width: 220, mono: true },
+                  {
+                    title: '密钥引用',
+                    dataIndex: 'secretRef',
+                    fieldType: 'text',
+                    width: 150,
+                    mono: true,
+                    render: (value: string | null) => value ?? '无认证',
+                  },
+                  {
+                    title: '超时（连接/头/空闲/总）',
+                    key: 'timeouts',
+                    fieldType: 'text',
+                    width: 190,
+                    mono: true,
+                    filterValue: (record) => `${record.connectTimeoutMs}/${record.headerTimeoutMs}/${record.idleTimeoutMs}/${record.totalTimeoutMs} ms`,
+                    sortValue: (record) => record.totalTimeoutMs,
+                    render: (_, record) =>
+                      `${record.connectTimeoutMs}/${record.headerTimeoutMs}/${record.idleTimeoutMs}/${record.totalTimeoutMs} ms`,
+                  },
+                  { title: '并发', dataIndex: 'maxConcurrent', fieldType: 'number', align: 'right', width: 90, mono: true },
+                  {
+                    title: '配置状态',
+                    dataIndex: 'enabled',
+                    fieldType: 'enum',
+                    width: 110,
+                    filterOptions: [
+                      { value: true, label: '已启用' },
+                      { value: false, label: '已停用' },
+                    ],
+                    render: (_, record) => (
+                      <Tag style={{ margin: 0 }}>{record.enabled ? '已启用' : '已停用'}</Tag>
+                    ),
+                  },
+                  { title: '版本', dataIndex: 'revision', fieldType: 'number', align: 'right', width: 85, mono: true },
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    isAction: true,
+                    width: 180,
+                    render: (_, record) => (
+                      <>
+                        <Button
+                          size="small"
+                          type="link"
+                          disabled={!canWrite}
+                          onClick={() => {
+                            setChannelDraft({ open: true, original: record })
+                            channelForm.setFieldsValue(channelToForm(record))
+                          }}
+                        >
+                          编辑渠道
+                        </Button>
+                        <Button
+                          size="small"
+                          type="link"
+                          disabled={!canWrite || toggleChannel.isPending}
+                          onClick={() => toggleChannel.mutate({
+                            channel: record,
+                            enabled: !record.enabled,
+                          })}
+                        >
+                          {record.enabled ? '停用渠道' : '启用渠道'}
+                        </Button>
+                      </>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          />
+        </>
+      ) : (
+        <>
+          {saveModel.isError && (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginBottom: 8, flex: '0 0 auto' }}
+              title={saveModel.error instanceof Error ? saveModel.error.message : '保存模型失败'}
+              description={isConflict(saveModel.error)
+                ? '模型版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
+                : undefined}
+              action={<Button size="small" onClick={() => void models.refetch()}>刷新比较</Button>}
+            />
+          )}
+          <WorkspaceList
+            ariaLabel="模型映射"
+            preserveTableOnEmpty
+            search={{
+              onSearch: () => setModelKeyword(modelDraftKeyword.trim()),
+              onReset: () => {
+                setModelDraftKeyword('')
+                setModelKeyword('')
+                setModelKind(undefined)
+                setModelEnabled(undefined)
+              },
+              loading: models.isFetching,
+              items: [
+                <Input
+                  key="keyword"
+                  allowClear
+                  aria-label="搜索模型"
+                  placeholder="模型 alias / 名称 / 嵌入空间"
+                  value={modelDraftKeyword}
+                  onChange={(event) => {
+                    const value = event.target.value
+                    setModelDraftKeyword(value)
+                    if (!value) setModelKeyword('')
+                  }}
+                />,
+                <Select
+                  key="kind"
+                  allowClear
+                  style={{ width: '100%' }}
+                  aria-label="类型过滤"
+                  placeholder="模型类型"
+                  value={modelKind}
+                  onChange={(value) => setModelKind(value)}
+                  options={llmModelKindValues.map((value) => ({ value, label: value }))}
+                />,
+                <Select
+                  key="enabled"
+                  allowClear
+                  style={{ width: '100%' }}
+                  aria-label="模型状态过滤"
+                  placeholder="配置状态"
+                  value={modelEnabled}
+                  onChange={(value) => setModelEnabled(value)}
+                  options={[
+                    { value: true, label: '已启用' },
+                    { value: false, label: '已停用' },
+                  ]}
+                />,
+              ],
+            }}
+            actions={(
+              <Space wrap>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  disabled={!canWrite || saveModel.isPending}
+                  onClick={() => {
+                    setModelDraft({ open: true })
+                    setEmbeddingRouteRejected(false)
+                    modelForm.setFieldsValue(modelToForm())
+                  }}
+                >
+                  新建模型 alias
+                </Button>
+                <Button icon={<ReloadOutlined aria-hidden="true" />} loading={models.isFetching} onClick={() => void models.refetch()}>
+                  刷新模型
+                </Button>
+              </Space>
+            )}
+            pageState={{ loading: false, error: null, empty: false }}
+            pagination={{
+              mode: 'page',
+              current: models.data.page ?? modelPage,
+              pageSize: models.data.size ?? modelPageSize,
+              total: models.data.total,
+              showSizeChanger: true,
+              pageSizeOptions: [10, 20, 50],
+              onChange: (nextPage, nextSize) => {
+                if (nextSize !== modelPageSize) {
+                  setModelPageSize(nextSize)
+                  setModelPage(1)
+                } else {
+                  setModelPage(nextPage)
+                }
+              },
+            }}
+            table={(
+              <WorkspaceTable<LlmModel>
+                rowKey="key"
+                loading={models.isFetching}
+                dataSource={filteredModels}
+                locale={{ emptyText: <EmptyBlock description="暂无模型 alias" /> }}
+                expandable={{
+                  expandedRowRender: (record) => (
+                    <Table<LlmModelRoute>
+                      size="small"
+                      rowKey={(route) => `${route.channelKey}:${route.upstreamModel}`}
+                      dataSource={record.routes}
+                      pagination={false}
+                      columns={[
+                        { title: '渠道', dataIndex: 'channelKey' },
+                        { title: '上游模型', dataIndex: 'upstreamModel' },
+                        {
+                          title: '能力',
+                          dataIndex: 'capabilities',
+                          render: (values: string[]) => values.map((value) => <Tag key={value}>{value}</Tag>),
+                        },
+                        { title: '优先级', dataIndex: 'priority' },
+                        { title: '权重', dataIndex: 'weight' },
+                      ]}
+                    />
+                  ),
+                }}
+                columns={[
+                  { title: '模型 alias', dataIndex: 'key', fieldType: 'text', width: 150, mono: true },
+                  { title: '名称', dataIndex: 'name', fieldType: 'text', width: 160, strong: true },
+                  {
+                    title: '类型',
+                    dataIndex: 'kind',
+                    fieldType: 'enum',
+                    width: 120,
+                    filterOptions: llmModelKindValues.map((value) => ({ value, label: value })),
+                    render: (value: string) => <Tag style={{ margin: 0 }}>{value}</Tag>,
+                  },
+                  {
+                    title: '入口协议',
+                    dataIndex: 'protocols',
+                    fieldType: 'enum',
+                    width: 200,
+                    filterOptions: llmProtocolValues.map((value) => ({ value, label: value })),
+                    render: (values: string[]) => (
+                      <Space size={4} wrap={false}>
+                        {values.map((value) => <Tag key={value} style={{ margin: 0 }}>{value}</Tag>)}
+                      </Space>
+                    ),
+                  },
+                  {
+                    title: '嵌入空间',
+                    key: 'embeddingSpace',
+                    fieldType: 'text',
+                    width: 260,
+                    filterValue: (record) => record.kind === 'EMBEDDING'
+                      ? `${record.embeddingSpaceId ?? '—'} · ${record.dimensions ?? '—'} 维（不可原地更换）`
+                      : '—',
+                    render: (_, record) => (record.kind === 'EMBEDDING'
+                      ? `${record.embeddingSpaceId ?? '—'} · ${record.dimensions ?? '—'} 维（不可原地更换）`
+                      : '—'),
+                  },
+                  {
+                    title: '可调用服务',
+                    dataIndex: 'allowedSubjects',
+                    fieldType: 'text',
+                    width: 180,
+                    filterValue: (record) => record.allowedSubjects.join('、'),
+                    render: (values: string[]) => values.join('、') || '—',
+                  },
+                  {
+                    title: '路由数',
+                    key: 'routeCount',
+                    fieldType: 'number',
+                    align: 'right',
+                    width: 90,
+                    mono: true,
+                    sortValue: (record) => record.routes.length,
+                    filterValue: (record) => record.routes.length,
+                    render: (_, record) => record.routes.length,
+                  },
+                  {
+                    title: '配置状态',
+                    dataIndex: 'enabled',
+                    fieldType: 'enum',
+                    width: 110,
+                    filterOptions: [
+                      { value: true, label: '已启用' },
+                      { value: false, label: '已停用' },
+                    ],
+                    render: (_, record) => <Tag style={{ margin: 0 }}>{record.enabled ? '已启用' : '已停用'}</Tag>,
+                  },
+                  { title: '版本', dataIndex: 'revision', fieldType: 'number', align: 'right', width: 85, mono: true },
+                  {
+                    title: '操作',
+                    key: 'actions',
+                    isAction: true,
+                    width: 110,
+                    render: (_, record) => (
+                      <Button
+                        size="small"
+                        type="link"
+                        disabled={!canWrite}
+                        onClick={() => {
+                          setModelDraft({ open: true, original: record })
+                          setEmbeddingRouteRejected(false)
+                          modelForm.setFieldsValue(modelToForm(record))
+                        }}
+                      >
+                        编辑模型
+                      </Button>
+                    ),
+                  },
+                ]}
+              />
+            )}
+          />
+        </>
+      )}
 
       <Drawer
         open={channelDraft.open}
         title={channelDraft.original ? `编辑渠道 ${channelDraft.original.key}` : '新建渠道'}
         width={600}
-        onClose={() => setChannelDraft({open: false})}
+        onClose={() => setChannelDraft({ open: false })}
         extra={(
           <Button
             type="primary"
@@ -486,15 +759,15 @@ export const LlmConfigurationPage = () => {
           layout="vertical"
           disabled={!canWrite || saveChannel.isPending}
           initialValues={channelToForm(channelDraft.original)}
-          onFinish={(values) => {if (canWrite) { saveChannel.mutate({values, original: channelDraft.original}) }}}
+          onFinish={(values) => { if (canWrite) { saveChannel.mutate({ values, original: channelDraft.original }) } }}
         >
           <Form.Item
             name="key"
             label="渠道键"
             extra="1–64 位小写字母、数字或连字符；创建后不可改名。"
             rules={[
-              {required: true, message: '请填写渠道键'},
-              {pattern: keyPattern, message: '只允许 1–64 位小写字母、数字或连字符'},
+              { required: true, message: '请填写渠道键' },
+              { pattern: keyPattern, message: '只允许 1–64 位小写字母、数字或连字符' },
             ]}
           >
             <Input aria-label="渠道键输入" disabled={Boolean(channelDraft.original)} />
@@ -502,11 +775,11 @@ export const LlmConfigurationPage = () => {
           <Form.Item
             name="name"
             label="展示名称"
-            rules={[{required: true, message: '请填写名称'}, {max: 128}]}
+            rules={[{ required: true, message: '请填写名称' }, { max: 128 }]}
           >
             <Input aria-label="渠道名称输入" />
           </Form.Item>
-          <Form.Item name="deployment" label="部署" rules={[{required: true}]}>
+          <Form.Item name="deployment" label="部署" rules={[{ required: true }]}>
             <Select
               aria-label="部署选择"
               options={llmDeploymentValues.map((value) => ({
@@ -515,10 +788,10 @@ export const LlmConfigurationPage = () => {
               }))}
             />
           </Form.Item>
-          <Form.Item name="protocol" label="协议" rules={[{required: true}]}>
+          <Form.Item name="protocol" label="协议" rules={[{ required: true }]}>
             <Select
               aria-label="协议选择"
-              options={llmProtocolValues.map((value) => ({value, label: value}))}
+              options={llmProtocolValues.map((value) => ({ value, label: value }))}
             />
           </Form.Item>
           <Form.Item
@@ -526,9 +799,9 @@ export const LlmConfigurationPage = () => {
             label="API 根地址"
             extra="必须是绝对 http(s) 地址；服务端另做白名单与 SSRF 校验。"
             rules={[
-              {required: true, message: '请填写 API 根地址'},
-              {type: 'url', message: '必须是合法绝对地址'},
-              {pattern: /^https?:\/\//i, message: '仅支持 http(s) 绝对地址'},
+              { required: true, message: '请填写 API 根地址' },
+              { type: 'url', message: '必须是合法绝对地址' },
+              { pattern: /^https?:\/\//i, message: '仅支持 http(s) 绝对地址' },
             ]}
           >
             <Input aria-label="渠道根地址输入" />
@@ -538,7 +811,7 @@ export const LlmConfigurationPage = () => {
             label="密钥引用名"
             extra="这里只填部署侧的引用名（例如 llm/local-main），绝不粘贴密钥值；留空表示 LOCAL 无认证。"
             rules={[
-              {max: 128},
+              { max: 128 },
               {
                 validator: (_, value: string) => {
                   const deployment = channelForm.getFieldValue('deployment')
@@ -555,39 +828,39 @@ export const LlmConfigurationPage = () => {
           <Form.Item
             name="connectTimeoutMs"
             label="连接超时（ms）"
-            rules={[{required: true}, {type: 'integer', min: 1, max: 10_000, message: '1–10000'}]}
+            rules={[{ required: true }, { type: 'integer', min: 1, max: 10_000, message: '1–10000' }]}
           >
-            <InputNumber aria-label="连接超时输入" min={1} max={10_000} style={{width: '100%'}} />
+            <InputNumber aria-label="连接超时输入" min={1} max={10_000} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="headerTimeoutMs"
             label="响应头超时（ms）"
-            rules={[{required: true}, {type: 'integer', min: 1, max: 120_000, message: '1–120000'}]}
+            rules={[{ required: true }, { type: 'integer', min: 1, max: 120_000, message: '1–120000' }]}
           >
-            <InputNumber aria-label="响应头超时输入" min={1} max={120_000} style={{width: '100%'}} />
+            <InputNumber aria-label="响应头超时输入" min={1} max={120_000} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="idleTimeoutMs"
             label="流空闲超时（ms）"
-            rules={[{required: true}, {type: 'integer', min: 1, max: 120_000, message: '1–120000'}]}
+            rules={[{ required: true }, { type: 'integer', min: 1, max: 120_000, message: '1–120000' }]}
           >
-            <InputNumber aria-label="空闲超时输入" min={1} max={120_000} style={{width: '100%'}} />
+            <InputNumber aria-label="空闲超时输入" min={1} max={120_000} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="totalTimeoutMs"
             label="整体截止（ms）"
             extra="含重试；关系约束由服务端复核。"
-            rules={[{required: true}, {type: 'integer', min: 1, max: 600_000, message: '1–600000'}]}
+            rules={[{ required: true }, { type: 'integer', min: 1, max: 600_000, message: '1–600000' }]}
           >
-            <InputNumber aria-label="整体截止输入" min={1} max={600_000} style={{width: '100%'}} />
+            <InputNumber aria-label="整体截止输入" min={1} max={600_000} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item
             name="maxConcurrent"
             label="单实例最大并发"
             extra="仅约束单 engine/channel，不是全局配额。"
-            rules={[{required: true}, {type: 'integer', min: 1, max: 256, message: '1–256'}]}
+            rules={[{ required: true }, { type: 'integer', min: 1, max: 256, message: '1–256' }]}
           >
-            <InputNumber aria-label="最大并发输入" min={1} max={256} style={{width: '100%'}} />
+            <InputNumber aria-label="最大并发输入" min={1} max={256} style={{ width: '100%' }} />
           </Form.Item>
           <Form.Item name="enabled" label="启用" valuePropName="checked">
             <Switch aria-label="渠道启用开关" />
@@ -606,7 +879,7 @@ export const LlmConfigurationPage = () => {
         open={modelDraft.open}
         title={modelDraft.original ? `编辑模型 ${modelDraft.original.key}` : '新建模型 alias'}
         width={720}
-        onClose={() => setModelDraft({open: false})}
+        onClose={() => setModelDraft({ open: false })}
         extra={(
           <Button
             type="primary"
@@ -623,7 +896,7 @@ export const LlmConfigurationPage = () => {
           layout="vertical"
           disabled={!canWrite || saveModel.isPending}
           initialValues={modelToForm(modelDraft.original)}
-          onFinish={values => {if (canWrite) submitModel(values)}}
+          onFinish={values => { if (canWrite) submitModel(values) }}
         >
           {embeddingRouteRejected && (
             <Alert
@@ -638,8 +911,8 @@ export const LlmConfigurationPage = () => {
             label="模型 alias"
             extra="创建后不可改名；更换嵌入空间需要新建 alias。"
             rules={[
-              {required: true, message: '请填写模型 alias'},
-              {pattern: keyPattern, message: '只允许 1–64 位小写字母、数字或连字符'},
+              { required: true, message: '请填写模型 alias' },
+              { pattern: keyPattern, message: '只允许 1–64 位小写字母、数字或连字符' },
             ]}
           >
             <Input aria-label="模型别名输入" disabled={Boolean(modelDraft.original)} />
@@ -647,11 +920,11 @@ export const LlmConfigurationPage = () => {
           <Form.Item
             name="name"
             label="展示名称"
-            rules={[{required: true, message: '请填写名称'}, {max: 128}]}
+            rules={[{ required: true, message: '请填写名称' }, { max: 128 }]}
           >
             <Input aria-label="模型名称输入" />
           </Form.Item>
-          <Form.Item name="kind" label="类型" rules={[{required: true}]}>
+          <Form.Item name="kind" label="类型" rules={[{ required: true }]}>
             <Select
               aria-label="模型类型选择"
               options={llmModelKindValues.map((value) => ({
@@ -664,14 +937,14 @@ export const LlmConfigurationPage = () => {
             name="protocols"
             label="入口协议集合"
             rules={[
-              {required: true, message: '至少选择一个协议'},
-              {type: 'array', min: 1, max: 4, message: '1–4 个协议'},
+              { required: true, message: '至少选择一个协议' },
+              { type: 'array', min: 1, max: 4, message: '1–4 个协议' },
             ]}
           >
             <Select
               mode="multiple"
               aria-label="入口协议集合选择"
-              options={llmProtocolValues.map((value) => ({value, label: value}))}
+              options={llmProtocolValues.map((value) => ({ value, label: value }))}
             />
           </Form.Item>
           <Form.Item
@@ -681,7 +954,7 @@ export const LlmConfigurationPage = () => {
               ? '该模型已绑定嵌入空间，不可原地更换；需要新空间请新建 alias。'
               : 'CHAT 模型必须为空；EMBEDDING 必填，且不能只用维度代替。'}
             rules={[
-              {max: 64},
+              { max: 64 },
               {
                 validator: (_, value: string) => {
                   const kind = modelForm.getFieldValue('kind')
@@ -726,7 +999,7 @@ export const LlmConfigurationPage = () => {
               aria-label="向量维度输入"
               min={1}
               precision={0}
-              style={{width: '100%'}}
+              style={{ width: '100%' }}
               disabled={editingEmbedding}
             />
           </Form.Item>
@@ -735,8 +1008,8 @@ export const LlmConfigurationPage = () => {
             label="可调用的服务主体"
             extra="已验证 SERVICE subject 列表，1–100；不是请求方自报身份。"
             rules={[
-              {required: true, message: '至少填写一个服务主体'},
-              {type: 'array', min: 1, max: 100, message: '1–100 个主体'},
+              { required: true, message: '至少填写一个服务主体' },
+              { type: 'array', min: 1, max: 100, message: '1–100 个主体' },
             ]}
           >
             <Select mode="tags" aria-label="服务主体输入" open={false} tokenSeparators={[',']} />
@@ -751,18 +1024,18 @@ export const LlmConfigurationPage = () => {
               },
             ]}
           >
-            {(fields, {add, remove: drop}) => (
-              <Space direction="vertical" style={{width: '100%'}}>
+            {(fields, { add, remove: drop }) => (
+              <Space direction="vertical" style={{ width: '100%' }}>
                 {fields.map((field) => (
                   <Space key={field.key} align="baseline" wrap>
                     <Form.Item
                       name={[field.name, 'channelKey']}
                       label="渠道"
-                      rules={[{required: true, message: '请选择渠道'}]}
+                      rules={[{ required: true, message: '请选择渠道' }]}
                     >
                       <Select
                         aria-label="路由渠道选择"
-                        style={{minWidth: 200}}
+                        style={{ minWidth: 200 }}
                         options={channels.data.items.map((channel) => ({
                           value: channel.key,
                           label: `${channel.key} · ${channel.deployment}`,
@@ -772,33 +1045,33 @@ export const LlmConfigurationPage = () => {
                     <Form.Item
                       name={[field.name, 'upstreamModel']}
                       label="上游模型名"
-                      rules={[{required: true, message: '请填写上游模型名'}, {max: 128}]}
+                      rules={[{ required: true, message: '请填写上游模型名' }, { max: 128 }]}
                     >
                       <Input aria-label="上游模型名输入" />
                     </Form.Item>
                     <Form.Item
                       name={[field.name, 'capabilities']}
                       label="能力"
-                      rules={[{required: true, type: 'array', min: 1, message: '至少一个能力'}]}
+                      rules={[{ required: true, type: 'array', min: 1, message: '至少一个能力' }]}
                     >
                       <Select
                         mode="multiple"
                         aria-label="路由能力选择"
-                        style={{minWidth: 220}}
-                        options={llmCapabilityValues.map((value) => ({value, label: value}))}
+                        style={{ minWidth: 220 }}
+                        options={llmCapabilityValues.map((value) => ({ value, label: value }))}
                       />
                     </Form.Item>
                     <Form.Item
                       name={[field.name, 'priority']}
                       label="优先级"
-                      rules={[{required: true}, {type: 'integer', min: 0, max: 1000, message: '0–1000'}]}
+                      rules={[{ required: true }, { type: 'integer', min: 0, max: 1000, message: '0–1000' }]}
                     >
                       <InputNumber aria-label="路由优先级输入" min={0} max={1000} />
                     </Form.Item>
                     <Form.Item
                       name={[field.name, 'weight']}
                       label="权重"
-                      rules={[{required: true}, {type: 'integer', min: 1, max: 1000, message: '1–1000'}]}
+                      rules={[{ required: true }, { type: 'integer', min: 1, max: 1000, message: '1–1000' }]}
                     >
                       <InputNumber aria-label="路由权重输入" min={1} max={1000} />
                     </Form.Item>
@@ -808,7 +1081,7 @@ export const LlmConfigurationPage = () => {
                 <Button
                   size="small"
                   disabled={fields.length >= 16}
-                  onClick={() => add({channelKey: '', upstreamModel: '', capabilities: [], priority: 100, weight: 1})}
+                  onClick={() => add({ channelKey: '', upstreamModel: '', capabilities: [], priority: 100, weight: 1 })}
                 >
                   增加路由
                 </Button>
@@ -827,6 +1100,6 @@ export const LlmConfigurationPage = () => {
           )}
         </Form>
       </Drawer>
-    </Space>
+    </section>
   )
 }

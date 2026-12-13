@@ -88,7 +88,7 @@ export const ReleaseDetailPage = () => {
           ? 'Release 状态未知，不能视为成功。'
           : undefined
   return (
-    <section style={{ width: '100%' }}>
+    <section style={{ width: '100%', flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }}>
       {!embedded && <Typography.Title level={2}>Release {release.data.id}</Typography.Title>}
       {recoveryMessage && (
         <Alert

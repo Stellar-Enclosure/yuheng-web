@@ -119,7 +119,7 @@ function McpServerWorkbench({ groupId, serverId }: { groupId: string; serverId: 
   const resourceKey = pinned?.resourceKey ?? target?.resourceKey
   const link = tianshuConsoleLink(serverId)
   return (
-    <section style={{ width: '100%' }}>
+    <section style={{ width: '100%', flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }}>
       <Space className="page-title" align="center" wrap>
         <Link to={`/mcp/servers?${new URLSearchParams({group: group.id})}`}>返回 MCP 目录</Link>
         {!embedded && <Typography.Title level={2}>{target?.displayName ?? resourceKey ?? serverId}</Typography.Title>}

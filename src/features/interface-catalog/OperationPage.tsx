@@ -246,7 +246,7 @@ export const OperationPage = () => {
   ) : <OpenApiUnavailable />
 
   return (
-    <section style={{ width: '100%' }}>
+    <section style={{ width: '100%', flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }}>
       {!embedded && <Typography.Title level={2}>{operation.methodIdentity}</Typography.Title>}
       {!hasOpenApiSource && <OpenApiUnavailable />}
       <Card className="section-row">

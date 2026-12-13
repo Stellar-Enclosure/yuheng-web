@@ -1,17 +1,25 @@
-import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {useWritableFields} from '../../permissions/FieldCatalog'
+import { CloudUploadOutlined, ReloadOutlined } from '@ant-design/icons'
+import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { useWritableFields } from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Card, Form, Input, Modal, Space, Steps, Table, Typography, message } from 'antd'
-import { useState } from 'react'
+import { Alert, Button, Card, Form, Input, Modal, Select, Space, Steps, Typography, message } from 'antd'
+import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useCapability } from '../../app/capabilities'
 import { createLogicalTrace } from '../../api/trace'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { GatewayRelease } from '../../api/types'
 import { JsonPanel } from '../../components/JsonPanel'
-import { LoadingBlock, QueryFailure } from '../../components/QueryState'
+import { QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
 import { releaseOutcome } from './releaseState'
+
+const releaseStatusOptions = [
+  { value: 'SUCCESS', label: 'SUCCESS' },
+  { value: 'PUBLISHING', label: 'PUBLISHING' },
+  { value: 'FAILED', label: 'FAILED' },
+  { value: 'PENDING', label: 'PENDING' },
+]
 
 export const ReleasesPage = () => {
   const { embedded } = useEmbeddedWorkbench()
@@ -22,6 +30,12 @@ export const ReleasesPage = () => {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [trace] = useState(() => createLogicalTrace())
+  const [draftKeyword, setDraftKeyword] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string | undefined>()
+  const [pageNo, setPageNo] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+
   const draft = useQuery({
     queryKey: ['draft', groupId],
     queryFn: ({ signal }) => gatewayApi.draft(groupId, signal),
@@ -52,44 +66,197 @@ export const ReleasesPage = () => {
       void message.success('Release 已受理，等待当前集群观测')
     },
   })
-  if (draft.isLoading || releases.isLoading) return <LoadingBlock />
-  if (draft.error || releases.error) return <QueryFailure error={draft.error ?? releases.error} />
+
+  const filteredReleases = useMemo(() => {
+    const list = releases.data ?? []
+    const needle = keyword.trim().toLowerCase()
+    return list.filter((row) =>
+      (!statusFilter || row.status === statusFilter)
+        && (!needle || `${row.id} ${row.changeId ?? ''} ${row.changeReason}`.toLowerCase().includes(needle)),
+    )
+  }, [keyword, releases.data, statusFilter])
+
+  const pagedReleases = useMemo(() => {
+    const start = (pageNo - 1) * pageSize
+    return filteredReleases.slice(start, start + pageSize)
+  }, [filteredReleases, pageNo, pageSize])
+
   const valid = validation.data?.valid === true
+
+  const applySearch = () => {
+    setKeyword(draftKeyword.trim())
+    setPageNo(1)
+  }
+
+  const resetSearch = () => {
+    setDraftKeyword('')
+    setKeyword('')
+    setStatusFilter(undefined)
+    setPageNo(1)
+  }
+
+  const onPageChange = (nextPage: number, nextSize: number) => {
+    if (nextSize !== pageSize) {
+      setPageSize(nextSize)
+      setPageNo(1)
+    } else {
+      setPageNo(nextPage)
+    }
+  }
+
   return (
-    <section style={{ width: '100%' }}>
+    <section
+      style={{
+        flex: '1 1 0%',
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       {!embedded && (
-        <Space className="page-title" align="center">
-          <Typography.Title level={2}>发布工作台</Typography.Title>
-        </Space>
+        <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 12, flex: '0 0 auto' }}>
+          发布工作台
+        </Typography.Title>
       )}
       <WorkspaceList
         ariaLabel="发布工作台"
-        toolbar={(
-          <Button type="primary" disabled={!canPublish} onClick={() => setOpen(true)}>
-            校验并发布
-          </Button>
+        preserveTableOnEmpty
+        search={{
+          onSearch: applySearch,
+          onReset: resetSearch,
+          loading: releases.isFetching,
+          items: [
+            <Input
+              key="keyword"
+              allowClear
+              aria-label="搜索发布记录"
+              placeholder="Release ID / Change ID / 变更原因"
+              value={draftKeyword}
+              onChange={(event) => {
+                const value = event.target.value
+                setDraftKeyword(value)
+                if (!value) {
+                  setKeyword('')
+                  setPageNo(1)
+                }
+              }}
+            />,
+            <Select
+              key="status"
+              allowClear
+              style={{ width: '100%' }}
+              aria-label="发布状态过滤"
+              placeholder="发布状态"
+              value={statusFilter}
+              onChange={(value) => {
+                setStatusFilter(value)
+                setPageNo(1)
+              }}
+              options={releaseStatusOptions}
+            />,
+          ],
+        }}
+        actions={(
+          <Space wrap>
+            <Button
+              type="primary"
+              icon={<CloudUploadOutlined aria-hidden="true" />}
+              disabled={!canPublish}
+              onClick={() => setOpen(true)}
+            >
+              校验并发布
+            </Button>
+            <Button
+              icon={<ReloadOutlined aria-hidden="true" />}
+              loading={releases.isFetching}
+              onClick={() => {
+                void draft.refetch()
+                void releases.refetch()
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
         )}
-        pageState={{ loading: false, error: undefined, empty: false }}
+        pageState={{
+          loading: draft.isLoading || releases.isLoading,
+          error: draft.error ?? releases.error ?? null,
+          empty: false,
+          onRetry: () => {
+            void draft.refetch()
+            void releases.refetch()
+          },
+        }}
+        pagination={{
+          mode: 'page',
+          current: pageNo,
+          pageSize,
+          total: filteredReleases.length,
+          showSizeChanger: true,
+          pageSizeOptions: [10, 20, 50],
+          onChange: onPageChange,
+        }}
         table={(
-          <Table<GatewayRelease>
+          <WorkspaceTable<GatewayRelease>
             rowKey="id"
-            dataSource={releases.data ?? []}
-            scroll={{ x: 1000 }}
-            pagination={false}
+            loading={releases.isLoading}
+            locale={{ emptyText: '暂无发布记录' }}
+            dataSource={pagedReleases}
             columns={[
-              { title: 'Release ID', render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>{row.id}</Link> },
-              { title: 'Draft Revision', dataIndex: 'draftRevision' },
-              { title: '发布状态', render: (_, row) => {
-                const outcome = releaseOutcome(row)
-                return outcome === 'HISTORICAL' ? '历史发布'
-                  : <StatusTag status={row.status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : row.status} partialApplied={row.partialApplied} />
-              } },
-              { title: 'URL 观测', render: (_, row) => (row.exposureOutcomes?.length ?? 0) > 0
-                ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
-                : '—' },
-              { title: 'Change ID', dataIndex: 'changeId' },
-              { title: '变更原因', dataIndex: 'changeReason' },
-              { title: '创建时间', dataIndex: 'createdAt' },
+              {
+                title: 'Release ID',
+                dataIndex: 'id',
+                fieldType: 'text',
+                width: 210,
+                mono: true,
+                render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>{row.id}</Link>,
+              },
+              {
+                title: 'Draft Revision',
+                dataIndex: 'draftRevision',
+                fieldType: 'number',
+                align: 'right',
+                width: 130,
+                mono: true,
+              },
+              {
+                title: '发布状态',
+                dataIndex: 'status',
+                fieldType: 'enum',
+                width: 150,
+                filterOptions: releaseStatusOptions,
+                render: (_, row) => {
+                  const outcome = releaseOutcome(row)
+                  return outcome === 'HISTORICAL' ? '历史发布'
+                    : <StatusTag status={row.status === 'SUCCESS' && outcome !== 'SUCCESS' ? 'PUBLISHING' : row.status} partialApplied={row.partialApplied} />
+                },
+              },
+              {
+                title: 'URL 观测',
+                key: 'exposureOutcomes',
+                fieldType: 'text',
+                width: 110,
+                mono: true,
+                filterValue: (row) => (row.exposureOutcomes?.length ?? 0) > 0
+                  ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
+                  : '—',
+                render: (_, row) => (row.exposureOutcomes?.length ?? 0) > 0
+                  ? `${row.exposureOutcomes!.filter(exposure => exposure.desiredGeneration === exposure.observedGeneration).length}/${row.exposureOutcomes!.length}`
+                  : '—',
+              },
+              { title: 'Change ID', dataIndex: 'changeId', fieldType: 'text', width: 160, mono: true },
+              { title: '变更原因', dataIndex: 'changeReason', fieldType: 'text', width: 220 },
+              { title: '创建时间', dataIndex: 'createdAt', fieldType: 'datetime', width: 185, mono: true },
+              {
+                title: '操作',
+                key: 'actions',
+                isAction: true,
+                width: 90,
+                render: (_, row) => <Link to={`/yuheng-groups/${groupId}/releases/${row.id}`}>详情</Link>,
+              },
             ]}
           />
         )}
@@ -99,7 +266,7 @@ export const ReleasesPage = () => {
         open={open}
         width={760}
         onCancel={() => setOpen(false)}
-        onOk={() => {if (canPublish) publish.mutate()}}
+        onOk={() => { if (canPublish) publish.mutate() }}
         okButtonProps={{ disabled: !canPublish || !valid || !reason.trim() }}
         confirmLoading={publish.isPending}
       >

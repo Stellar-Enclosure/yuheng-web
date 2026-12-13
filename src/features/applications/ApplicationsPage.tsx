@@ -1,5 +1,6 @@
-import { WorkspaceList, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {useWritableFields} from '../../permissions/FieldCatalog'
+import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
+import { useWritableFields } from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Alert,
@@ -31,9 +32,15 @@ import type {
 import { useCapability } from '../../app/capabilities'
 import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
-import { GatewayScopeFilter } from '../../components/GatewayScopeFilter'
+import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
 import { useGatewayScopeBindings } from '../../hooks/useGatewayScopeBindings'
 import { readScopeSearchParams, writeScopeSearchParams } from '../../hooks/scopeSearchParams'
+
+type ApplicationFormValues = {
+  bindingId?: string
+  displayName: string
+  description?: string
+}
 
 const openApiStatusOrder = [
   'INCONSISTENT_BUILD',
@@ -48,6 +55,11 @@ const openApiStatusOrder = [
   'NOT_DISCOVERED',
   'VALID',
 ] as const
+
+const openApiStatusOptions = openApiStatusOrder.map((status) => ({
+  value: status,
+  label: status,
+}))
 
 const openApiStatusRank = (status: string): number => {
   const index = openApiStatusOrder.indexOf(status as typeof openApiStatusOrder[number])
@@ -77,7 +89,7 @@ const OpenApiStatusTag = ({ status }: { status: string }) => {
       : ['STALE', 'FETCHING', 'VALIDATING', 'INGESTING'].includes(normalized)
         ? 'processing'
         : 'default'
-  return <Tag color={color}>{normalized}</Tag>
+  return <Tag color={color} style={{ margin: 0 }}>{normalized}</Tag>
 }
 
 export const ApplicationsPage = () => {
@@ -90,11 +102,16 @@ export const ApplicationsPage = () => {
   const canWrite = useCapability('yuheng.button.ApplicationsPage.canWrite') && canWriteFieldsWritable
   const canWriteCredentialFieldsWritable = useWritableFields('GatewayCredentialRotateRequestDTO')
   const canWriteCredential = useCapability('yuheng.button.ApplicationsPage.canWriteCredential') && canWriteCredentialFieldsWritable
-  const [form] = Form.useForm()
+  const [form] = Form.useForm<ApplicationFormValues>()
   const [editing, setEditing] = useState<Application>()
   const [application, setApplication] = useState<Application>()
   const [detailApplicationId, setDetailApplicationId] = useState<string>()
   const [issued, setIssued] = useState<IssuedCredential>()
+  const [draftKeyword, setDraftKeyword] = useState('')
+  const [keyword, setKeyword] = useState('')
+  const [pageNo, setPageNo] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+
   const applications = useQuery({
     queryKey: ['applications', filters],
     queryFn: ({ signal }) => gatewayApi.applications(filters, signal),
@@ -122,21 +139,49 @@ export const ApplicationsPage = () => {
     queryFn: ({ signal }) => gatewayApi.application(detailApplicationId!, signal),
     enabled: Boolean(detailApplicationId),
   })
+
+  const scopeFilter = useGatewayScopeFilterItems({
+    fields: ['bizCode', 'namespace', 'env', 'appCode'],
+    value: filters,
+    onChange: (value) => {
+      setPageNo(1)
+      setSearchParams(
+        writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
+      )
+    },
+  })
+
+  const filteredApplications = useMemo(() => {
+    const list = applications.data ?? []
+    const needle = keyword.trim().toLowerCase()
+    if (!needle) return list
+    return list.filter((item) =>
+      `${item.bizCode} ${item.applicationCode} ${item.displayName} ${item.namespace} ${item.env}`
+        .toLowerCase()
+        .includes(needle),
+    )
+  }, [applications.data, keyword])
+
+  const pagedApplications = useMemo(() => {
+    const start = (pageNo - 1) * pageSize
+    return filteredApplications.slice(start, start + pageSize)
+  }, [filteredApplications, pageNo, pageSize])
+
   const save = useMutation({
-    mutationFn: (values: any) => editing?.id
+    mutationFn: (values: ApplicationFormValues) => editing?.id
       ? gatewayApi.updateApplication(editing.id, {
           displayName: values.displayName,
           description: values.description,
           expectedRevision: editing.revision,
         })
       : gatewayApi.createApplication({
-        bizCode: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.bizCode ?? '',
-        namespace: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.namespace ?? '',
-        env: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.env ?? '',
-        applicationCode: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.appCode ?? '',
-        displayName: values.displayName,
-        description: values.description,
-      }),
+          bizCode: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.bizCode ?? '',
+          namespace: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.namespace ?? '',
+          env: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.env ?? '',
+          applicationCode: bindings.data?.find((binding) => binding.bindingId === values.bindingId)?.appCode ?? '',
+          displayName: values.displayName,
+          description: values.description,
+        }),
     onSuccess: async () => {
       setEditing(undefined)
       form.resetFields()
@@ -178,13 +223,23 @@ export const ApplicationsPage = () => {
     },
   })
 
-  if (applications.isLoading) return <LoadingBlock />
-  if (applications.error) return <QueryFailure error={applications.error} />
-  const openApiStates = (application: Application) =>
-    syncStatesByApplication.get(application.id) ?? []
-  const openApiSummary = (application: Application) => {
-    const states = openApiStates(application)
-    if (openapiSync.isLoading) return <Tag>加载中</Tag>
+  const openApiStates = (app: Application) =>
+    syncStatesByApplication.get(app.id) ?? []
+
+  const openApiWorstStatus = (app: Application): string => {
+    const states = openApiStates(app)
+    if (!states.length) return 'NOT_DISCOVERED'
+    const buildId = primaryBuild(states)
+    const currentBuildStates = states.filter((state) => state.buildId === buildId)
+    const worst = [...currentBuildStates].sort(
+      (left, right) => openApiStatusRank(right.status) - openApiStatusRank(left.status),
+    )[0]
+    return worst?.status ?? 'NOT_DISCOVERED'
+  }
+
+  const openApiSummary = (app: Application) => {
+    const states = openApiStates(app)
+    if (openapiSync.isLoading) return <Tag style={{ margin: 0 }}>加载中</Tag>
     if (!states.length) return <OpenApiStatusTag status="NOT_DISCOVERED" />
     const buildId = primaryBuild(states)
     const currentBuildStates = states.filter((state) => state.buildId === buildId)
@@ -198,28 +253,26 @@ export const ApplicationsPage = () => {
       && currentBuildStates.every((state) => state.status === 'VALID')
       && setIds.length === 1
     return (
-      <Space direction="vertical" size={0}>
-        <Space size={4}>
-          <OpenApiStatusTag status={worst.status} />
-          <Typography.Text type="secondary">Build {buildId}</Typography.Text>
-        </Space>
+      <Space size={6} wrap={false}>
+        <OpenApiStatusTag status={worst.status} />
+        <Typography.Text type="secondary">Build {buildId}</Typography.Text>
         <Typography.Text type="secondary">
           {aggregateComplete ? `Aggregate · ${setIds[0]}` : 'Aggregate · set 未完成'}
         </Typography.Text>
       </Space>
     )
   }
-  const openApiDetail = (application: Application) => {
-    const states = openApiStates(application)
+
+  const openApiDetail = (app: Application) => {
+    const states = openApiStates(app)
     const buildId = primaryBuild(states)
-    const rows = states
-      .sort((left, right) => {
-        const leftPrimary = left.buildId === buildId
-        const rightPrimary = right.buildId === buildId
-        if (leftPrimary !== rightPrimary) return leftPrimary ? -1 : 1
-        return left.buildId.localeCompare(right.buildId)
-          || left.openapiGroup.localeCompare(right.openapiGroup)
-      })
+    const rows = [...states].sort((left, right) => {
+      const leftPrimary = left.buildId === buildId
+      const rightPrimary = right.buildId === buildId
+      if (leftPrimary !== rightPrimary) return leftPrimary ? -1 : 1
+      return left.buildId.localeCompare(right.buildId)
+        || left.openapiGroup.localeCompare(right.openapiGroup)
+    })
     return (
       <Table<GatewayOpenApiSyncState>
         size="small"
@@ -252,98 +305,190 @@ export const ApplicationsPage = () => {
       />
     )
   }
+
+  const applySearch = () => {
+    setKeyword(draftKeyword.trim())
+    setPageNo(1)
+  }
+
+  const resetSearch = () => {
+    setDraftKeyword('')
+    setKeyword('')
+    setPageNo(1)
+    setSearchParams(
+      writeScopeSearchParams(searchParams, {}, ['bizCode', 'namespace', 'env', 'appCode']),
+    )
+  }
+
+  const onPageChange = (nextPage: number, nextSize: number) => {
+    if (nextSize !== pageSize) {
+      setPageSize(nextSize)
+      setPageNo(1)
+    } else {
+      setPageNo(nextPage)
+    }
+  }
+
   return (
-    <section style={{ width: '100%' }}>
+    <section
+      style={{
+        flex: '1 1 0%',
+        width: '100%',
+        height: '100%',
+        minHeight: 0,
+        minWidth: 0,
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       {!embedded && (
-        <Space className="page-title" align="center">
-          <Typography.Title level={2}>Application / Credential</Typography.Title>
-        </Space>
+        <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 12, flex: '0 0 auto' }}>
+          Application / Credential
+        </Typography.Title>
+      )}
+      {scopeFilter.errorAlert}
+      {openapiSync.error && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 8, flex: '0 0 auto' }}
+          title="OpenAPI 同步状态暂不可用"
+          description={<QueryFailure error={openapiSync.error} />}
+          action={<Button size="small" onClick={() => void openapiSync.refetch()}>重试</Button>}
+        />
       )}
       <WorkspaceList
         ariaLabel="Application / Credential"
-        filters={(
-          <GatewayScopeFilter
-            fields={['bizCode', 'namespace', 'env', 'appCode']}
-            value={filters}
-            onChange={(value) => setSearchParams(
-              writeScopeSearchParams(searchParams, value, ['bizCode', 'namespace', 'env', 'appCode']),
-            )}
-          />
-        )}
-        toolbar={(
-          <Button
-            type="primary"
-            disabled={!canWrite}
-            onClick={() => {
-              save.reset()
-              setEditing({} as Application)
-              form.resetFields()
-            }}
-          >
-            新建 Application
-          </Button>
-        )}
-        pageState={{ loading: false, error: undefined, empty: false }}
-        table={(
-          <>
-            <Table<Application>
-              rowKey="id"
-              dataSource={applications.data}
-              expandable={{
-                rowExpandable: (application) => openApiStates(application).length > 0,
-                expandedRowRender: openApiDetail,
-                expandIcon: ({ expanded, onExpand, record }) => openApiStates(record).length > 0
-                  ? (
-                    <Button
-                      type="link"
-                      size="small"
-                      aria-label={`${expanded ? '收起' : '展开'} OpenAPI Groups ${record.displayName}`}
-                      onClick={(event) => onExpand(record, event)}
-                    >
-                      {expanded ? '收起 Groups' : '查看 Groups'}
-                    </Button>
-                  )
-                  : null,
+        preserveTableOnEmpty
+        search={{
+          onSearch: applySearch,
+          onReset: resetSearch,
+          loading: applications.isFetching,
+          hiddenActiveCount: draftKeyword.trim() ? 1 : 0,
+          items: [
+            ...scopeFilter.items,
+            <Input
+              key="keyword"
+              allowClear
+              placeholder="搜索 Code / 名称"
+              aria-label="搜索应用"
+              value={draftKeyword}
+              onChange={(event) => {
+                const value = event.target.value
+                setDraftKeyword(value)
+                if (!value) {
+                  setKeyword('')
+                  setPageNo(1)
+                }
               }}
-              columns={[
-                { title: 'Biz', dataIndex: 'bizCode' },
-                { title: 'Code', dataIndex: 'applicationCode' },
-                { title: '名称', dataIndex: 'displayName' },
-                { title: 'Env', dataIndex: 'env' },
-                { title: 'Namespace', dataIndex: 'namespace' },
-                { title: 'OpenAPI 状态', key: 'openapi', render: (_, row) => openApiSummary(row) },
-                { title: 'Revision', dataIndex: 'revision' },
-                {
-                  title: '操作',
-                  render: (_, row) => (
-                    <Space>
-                      <Button onClick={() => setDetailApplicationId(row.id)}>详情</Button>
-                      <Button onClick={() => setApplication(row)}>Credential</Button>
-                      <Button
-                        disabled={!canWrite}
-                        onClick={() => {
-                          setEditing(row)
-                          form.setFieldsValue(row)
-                        }}
-                      >
-                        编辑
-                      </Button>
-                    </Space>
-                  ),
-                },
-              ]}
-            />
-            {openapiSync.error && (
-              <Alert
-                className="section-row"
-                type="warning"
-                showIcon
-                title="OpenAPI 同步状态暂不可用"
-                description={<QueryFailure error={openapiSync.error} />}
-                action={<Button onClick={() => void openapiSync.refetch()}>重试</Button>}
-              />
-            )}
-          </>
+            />,
+          ],
+        }}
+        actions={(
+          <Space wrap>
+            <Button
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              disabled={!canWrite}
+              onClick={() => {
+                save.reset()
+                setEditing({} as Application)
+                form.resetFields()
+              }}
+            >
+              新建 Application
+            </Button>
+            <Button
+              icon={<ReloadOutlined aria-hidden="true" />}
+              loading={applications.isFetching}
+              onClick={() => {
+                void applications.refetch()
+                void openapiSync.refetch()
+              }}
+            >
+              刷新
+            </Button>
+          </Space>
+        )}
+        pageState={{
+          loading: applications.isLoading,
+          error: applications.error ?? null,
+          empty: false,
+          onRetry: () => void applications.refetch(),
+        }}
+        pagination={{
+          mode: 'page',
+          current: pageNo,
+          pageSize,
+          total: filteredApplications.length,
+          showSizeChanger: true,
+          pageSizeOptions: [10, 20, 50],
+          onChange: onPageChange,
+        }}
+        table={(
+          <WorkspaceTable<Application>
+            rowKey="id"
+            loading={applications.isLoading}
+            locale={{ emptyText: '暂无 Application' }}
+            dataSource={pagedApplications}
+            expandable={{
+              rowExpandable: (record) => openApiStates(record).length > 0,
+              expandedRowRender: openApiDetail,
+              expandIcon: ({ expanded, onExpand, record }) => openApiStates(record).length > 0
+                ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    aria-label={`${expanded ? '收起' : '展开'} OpenAPI Groups ${record.displayName}`}
+                    onClick={(event) => onExpand(record, event)}
+                  >
+                    {expanded ? '收起 Groups' : '查看 Groups'}
+                  </Button>
+                )
+                : null,
+            }}
+            columns={[
+              { title: 'Biz', dataIndex: 'bizCode', fieldType: 'text', width: 120, mono: true },
+              { title: 'Code', dataIndex: 'applicationCode', fieldType: 'text', width: 150, mono: true },
+              { title: '名称', dataIndex: 'displayName', fieldType: 'text', width: 180, strong: true },
+              { title: 'Env', dataIndex: 'env', fieldType: 'enum', width: 110 },
+              { title: 'Namespace', dataIndex: 'namespace', fieldType: 'text', width: 130 },
+              {
+                title: 'OpenAPI 状态',
+                key: 'openapi',
+                fieldType: 'enum',
+                filterOptions: openApiStatusOptions,
+                filterValue: (row) => openApiWorstStatus(row),
+                sortValue: (row) => openApiStatusRank(openApiWorstStatus(row)),
+                width: 300,
+                render: (_, row) => openApiSummary(row),
+              },
+              { title: 'Revision', dataIndex: 'revision', fieldType: 'number', align: 'right', width: 100, mono: true },
+              {
+                title: '操作',
+                key: 'actions',
+                isAction: true,
+                width: 220,
+                render: (_, row) => (
+                  <>
+                    <Button size="small" type="link" onClick={() => setDetailApplicationId(row.id)}>详情</Button>
+                    <Button size="small" type="link" onClick={() => setApplication(row)}>Credential</Button>
+                    <Button
+                      size="small"
+                      type="link"
+                      disabled={!canWrite}
+                      onClick={() => {
+                        setEditing(row)
+                        form.setFieldsValue(row)
+                      }}
+                    >
+                      编辑
+                    </Button>
+                  </>
+                ),
+              },
+            ]}
+          />
         )}
       />
       <Modal
@@ -358,7 +503,7 @@ export const ApplicationsPage = () => {
         destroyOnHidden
       >
         {save.error && <QueryFailure error={save.error} />}
-        <Form disabled={!canWrite} form={form} layout="vertical" onFinish={(values) => {if (canWrite) { save.mutate(values) }}}>
+        <Form disabled={!canWrite} form={form} layout="vertical" onFinish={(values) => { if (canWrite) { save.mutate(values) } }}>
           {!editing?.id && (
             <Form.Item name="bindingId" label="Scope Binding" rules={[{ required: true }]}>
               <Select
@@ -420,6 +565,7 @@ export const ApplicationsPage = () => {
           <Alert
             type="warning"
             showIcon
+            style={{ marginBottom: 12 }}
             title="Secret 只显示一次，请立即保存到 Secret 管理系统"
             description={<JsonPanel title="新 Credential" value={issued} />}
           />
@@ -436,43 +582,59 @@ export const ApplicationsPage = () => {
             </Button>
           )}
         >
-          <Table<Credential>
-            rowKey="id"
-            loading={credentials.isLoading}
-            dataSource={credentials.data}
-            columns={[
-              { title: 'Access Key', dataIndex: 'accessKey' },
-              { title: '状态', dataIndex: 'status' },
-              { title: '生效时间', dataIndex: 'validFrom' },
-              { title: '失效时间', dataIndex: 'validUntil' },
-              {
-                title: '操作',
-                render: (_, row) => (
-                  <Space>
-                    <Popconfirm
-                      title="轮换 Credential"
-                      description="旧 Credential 将保留 10 分钟重叠窗口。"
-                      onConfirm={() => rotate.mutate({
-                        credential: row,
-                        overlapMinutes: 10,
-                      })}
-                    >
-                      <Button disabled={!canWriteCredential || row.status === 'REVOKED'}>轮换</Button>
-                    </Popconfirm>
-                    <Popconfirm
-                      title="确认吊销？"
-                      description="吊销后该 Access Key 将立即失效。"
-                      onConfirm={() => revoke.mutate(row)}
-                    >
-                      <Button danger disabled={!canWriteCredential || row.status === 'REVOKED'}>
-                        吊销
-                      </Button>
-                    </Popconfirm>
-                  </Space>
-                ),
-              },
-            ]}
-          />
+          <div style={{ height: 340, display: 'flex', flexDirection: 'column' }}>
+            <WorkspaceTable<Credential>
+              rowKey="id"
+              loading={credentials.isLoading}
+              locale={{ emptyText: '暂无 Credential' }}
+              dataSource={credentials.data ?? []}
+              columns={[
+                { title: 'Access Key', dataIndex: 'accessKey', fieldType: 'text', width: 220, mono: true },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  fieldType: 'enum',
+                  width: 110,
+                  filterOptions: [
+                    { value: 'ACTIVE', label: 'ACTIVE' },
+                    { value: 'ROTATING', label: 'ROTATING' },
+                    { value: 'REVOKED', label: 'REVOKED' },
+                  ],
+                },
+                { title: '生效时间', dataIndex: 'validFrom', fieldType: 'datetime', width: 185, mono: true },
+                { title: '失效时间', dataIndex: 'validUntil', fieldType: 'datetime', width: 185, mono: true },
+                {
+                  title: '操作',
+                  key: 'actions',
+                  isAction: true,
+                  width: 130,
+                  render: (_, row) => (
+                    <>
+                      <Popconfirm
+                        title="轮换 Credential"
+                        description="旧 Credential 将保留 10 分钟重叠窗口。"
+                        onConfirm={() => rotate.mutate({
+                          credential: row,
+                          overlapMinutes: 10,
+                        })}
+                      >
+                        <Button size="small" type="link" disabled={!canWriteCredential || row.status === 'REVOKED'}>轮换</Button>
+                      </Popconfirm>
+                      <Popconfirm
+                        title="确认吊销？"
+                        description="吊销后该 Access Key 将立即失效。"
+                        onConfirm={() => revoke.mutate(row)}
+                      >
+                        <Button size="small" type="link" danger disabled={!canWriteCredential || row.status === 'REVOKED'}>
+                          吊销
+                        </Button>
+                      </Popconfirm>
+                    </>
+                  ),
+                },
+              ]}
+            />
+          </div>
         </Card>
       </Modal>
     </section>
