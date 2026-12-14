@@ -1,13 +1,14 @@
 import { ReloadOutlined } from '@ant-design/icons'
 import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Input, Select, Space, Typography } from 'antd'
+import { Button, Input, Select, Space, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { Scope, TraceSummary } from '../../api/types'
 import { StatusTag } from '../../components/StatusTag'
 import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
+import { useGlobalAlertSync } from '../../components/GlobalAlertCenter'
 import {
   hasRequiredScopeFields,
   readScopeSearchParams,
@@ -63,6 +64,18 @@ export const TracesPage = () => {
     onChange: updateScope,
   })
 
+  const refreshStaleAlert = useGlobalAlertSync(
+    'traces-refresh-stale-warning',
+    requestScope && query.error && query.data
+      ? {
+          type: 'warning',
+          title: '刷新失败，当前显示最近一次成功结果',
+          retryLabel: '重试',
+          onRetry: () => void query.refetch(),
+        }
+      : null,
+  )
+
   const applySearch = () => {
     const next = new URLSearchParams(searchParams)
     const entries: Record<string, string | undefined> = {
@@ -111,15 +124,7 @@ export const TracesPage = () => {
         </Typography.Title>
       )}
       {scopeFilter.errorAlert}
-      {requestScope && query.error && query.data && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 8, flex: '0 0 auto' }}
-          title="刷新失败，当前显示最近一次成功结果"
-          action={<Button size="small" onClick={() => void query.refetch()}>重试</Button>}
-        />
-      )}
+      {refreshStaleAlert}
       <WorkspaceList
         ariaLabel="调用观测"
         preserveTableOnEmpty

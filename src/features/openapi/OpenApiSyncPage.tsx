@@ -1,12 +1,13 @@
 import { ReloadOutlined } from '@ant-design/icons'
 import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Descriptions, Drawer, Input, Select, Space, Tag, Typography } from 'antd'
+import { Button, Descriptions, Drawer, Input, Select, Space, Tag, Typography } from 'antd'
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { gatewayApi } from '../../api/gatewayApi'
 import type { GatewayOpenApiSyncState, Scope } from '../../api/types'
 import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
+import { useGlobalAlertSync } from '../../components/GlobalAlertCenter'
 import { EmptyBlock, LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { readScopeSearchParams, writeScopeSearchParams } from '../../hooks/scopeSearchParams'
 import { JsonPanel } from '../../components/JsonPanel'
@@ -71,6 +72,18 @@ export const OpenApiSyncPage = () => {
     onChange: updateScope,
   })
 
+  const hasFailedStates = Boolean(states.data?.some((state) => failedStates.has(state.status)))
+  const failedStatesAlert = useGlobalAlertSync(
+    'openapi-sync-failed-records',
+    hasFailedStates
+      ? {
+          type: 'warning',
+          title: '存在同步失败记录',
+          description: '请结合错误码、构建号和快照状态处理，不要将未完成的 Group 发布为聚合 Definition Set。',
+        }
+      : null,
+  )
+
   const filteredStates = useMemo(() => {
     const list = states.data ?? []
     const needle = keyword.trim().toLowerCase()
@@ -122,23 +135,15 @@ export const OpenApiSyncPage = () => {
       }}
     >
       {!embedded && (
-        <div style={{ flex: '0 0 auto', marginBottom: 8 }}>
-          <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 4 }}>OpenAPI 同步</Typography.Title>
+        <Space direction="vertical" size={4} style={{ flex: '0 0 auto', marginBottom: 8 }}>
+          <Typography.Title level={4} style={{ marginTop: 0, marginBottom: 0 }}>OpenAPI 同步</Typography.Title>
           <Typography.Text type="secondary">
             查看各应用构建、OpenAPI Group 与快照的一致性；状态异常时保留最后一次错误和重试时间，文档仅通过受控快照接口查看。
           </Typography.Text>
-        </div>
+        </Space>
       )}
       {scopeFilter.errorAlert}
-      {states.data?.some((state) => failedStates.has(state.status)) && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 8, flex: '0 0 auto' }}
-          title="存在同步失败记录"
-          description="请结合错误码、构建号和快照状态处理，不要将未完成的 Group 发布为聚合 Definition Set。"
-        />
-      )}
+      {failedStatesAlert}
       <WorkspaceList
         ariaLabel="OpenAPI 同步"
         preserveTableOnEmpty

@@ -1,8 +1,10 @@
-import { Alert, Col, Row, Select, Space, Spin } from 'antd'
-import type { ReactNode } from 'react'
+import { Alert, Button, Col, Row, Select, Space, Spin } from 'antd'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { GatewayApiError } from '../api/client'
 import type { GatewayScopeBinding, Scope } from '../api/types'
 import { useGatewayScopeBindings } from '../hooks/useGatewayScopeBindings'
 import type { ScopeField } from '../hooks/scopeSearchParams'
+import { useGlobalAlertSync } from './GlobalAlertCenter'
 
 const labels: Record<ScopeField, string> = {
   bizCode: '业务域',
@@ -44,21 +46,49 @@ export const useGatewayScopeFilterItems = ({
   isLoading: boolean
 } => {
   const bindings = useGatewayScopeBindings()
-  const available = bindings.data ?? []
-  const errorAlert = bindings.error ? (
-    <Alert
-      type="error"
-      showIcon
-      style={{ marginBottom: 8, flex: '0 0 auto' }}
-      title="Tianshu Scope 加载失败"
-      action={<a onClick={() => void bindings.refetch()}>重试</a>}
-    />
-  ) : null
+  const available = useMemo(() => bindings.data ?? [], [bindings.data])
+  const onChangeRef = useRef(onChange)
+  useEffect(() => {
+    onChangeRef.current = onChange
+  })
+
+  const apiError = bindings.error instanceof GatewayApiError ? bindings.error : undefined
+  const errorAlert = useGlobalAlertSync(
+    'gateway-scope-bindings',
+    bindings.error
+      ? {
+          type: 'error',
+          title: 'Tianshu Scope 加载失败',
+          description: apiError?.message,
+          retryLabel: '重试',
+          onRetry: () => void bindings.refetch(),
+        }
+      : null,
+  )
+
+  useEffect(() => {
+    if (!required || available.length === 0) return
+    const missing = fields.some((field) => !value[field])
+    if (!missing) return
+    const first = available[0]
+    if (!first) return
+    const next: Partial<Scope> = { ...value }
+    let changed = false
+    for (const field of fields) {
+      if (!next[field] && first[field]) {
+        next[field] = first[field]
+        changed = true
+      }
+    }
+    if (changed) {
+      onChangeRef.current(next)
+    }
+  }, [required, available, fields, value])
 
   const items = fields.map((field) => (
     <Select
       key={`scope-${field}`}
-      allowClear
+      allowClear={!required}
       style={{ width: '100%' }}
       loading={bindings.isLoading}
       aria-label={labels[field]}
@@ -85,14 +115,25 @@ export const GatewayScopeFilter = ({
   onChange,
 }: GatewayScopeFilterProps) => {
   const bindings = useGatewayScopeBindings()
+  const fallbackAlert = useGlobalAlertSync(
+    'gateway-scope-bindings',
+    bindings.error
+      ? {
+          type: 'error',
+          title: 'Tianshu Scope 加载失败',
+          retryLabel: '重试',
+          onRetry: () => void bindings.refetch(),
+        }
+      : null,
+  )
   if (bindings.isLoading) return <Spin size="small" />
   if (bindings.error) {
-    return (
+    return fallbackAlert ?? (
       <Alert
         type="error"
         showIcon
         title="Tianshu Scope 加载失败"
-        action={<a onClick={() => void bindings.refetch()}>重试</a>}
+        action={<Button size="small" onClick={() => void bindings.refetch()}>重试</Button>}
       />
     )
   }
@@ -105,7 +146,7 @@ export const GatewayScopeFilter = ({
       {fields.map((field) => (
         <Col key={field} xs={24} sm={12} md={6}>
           <Select
-            allowClear
+            allowClear={!required}
             style={{ width: '100%' }}
             aria-label={labels[field]}
             placeholder={`${labels[field]}${required ? '（必选）' : ''}`}

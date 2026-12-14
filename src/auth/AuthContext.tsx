@@ -14,6 +14,7 @@ import {
 } from './authTransport'
 import {
   ensureTianquanAccessToken,
+  isTianquanSessionSnapshot,
   TIANQUAN_SESSION_ISSUER,
   TIANQUAN_YUHENG_PERMS,
 } from './tianquanSession'
@@ -153,7 +154,13 @@ const WorkspaceAuthProvider = ({children, resource}: PropsWithChildren<{resource
       }
       const identity = await authClient.identity(capture.signal)
       capture.assertCurrent()
-      if (serial !== generation.current || !identity) return
+      if (serial !== generation.current) return
+      if (!identity) {
+        if (authClient.isEmbedded() && !authClient.isConfigured()) {
+          setError('统一身份会话尚未就绪，请重试或刷新门户')
+        }
+        return
+      }
       const envelope = await workspaceTransport[resource].request<unknown>('/api/v1/authorization/effective-permissions', {signal: capture.signal})
       capture.assertCurrent()
       const snapshot = typeof envelope === 'object' && envelope !== null && 'success' in envelope
@@ -341,9 +348,14 @@ function useSecondaryResourceGrant(resource: 'mcp-runtime' | 'tianshu', label: s
       if (!controller.signal.aborted) setPending(false)
     }
   }
-  const hasScope = (scope: string) => Boolean(authorization && grant.hasScope(scope))
+  const tianquanCatalogBridge = resource === 'tianshu'
+    && isTianquanSessionSnapshot(authorization?.snapshot)
+    && !grant.isConfigured()
+  const hasScope = (scope: string) => Boolean(
+    authorization && (tianquanCatalogBridge || grant.hasScope(scope)),
+  )
   return {actor: authorization?.identity, epoch, hasScope, authorize, pending, error, embedded,
-    configured: grant.isConfigured(), standalone: workspaceAuth.yuheng.standaloneUrl()}
+    configured: tianquanCatalogBridge || grant.isConfigured(), standalone: workspaceAuth.yuheng.standaloneUrl()}
 }
 
 export const useMcpRuntimeGrant = () => useSecondaryResourceGrant('mcp-runtime', ' MCP 执行')

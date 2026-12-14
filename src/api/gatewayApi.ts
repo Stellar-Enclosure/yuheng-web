@@ -1,5 +1,6 @@
 import {ApiError, type PublicOAuthIdentity} from '@stellar-enclosure/stellar-enclosure-web-shared'
-import {createWorkspaceTransport, workspaceAuth} from '../auth/authTransport'
+import {createWorkspaceTransport, isTianquanSessionActive, workspaceAuth} from '../auth/authTransport'
+import {readTianquanAccessToken, TIANQUAN_SESSION_ISSUER} from '../auth/tianquanSession'
 import {apiRequest, GatewayApiError} from './client'
 import {isDigest, isSiId} from './types'
 import {createLogicalTrace, type LogicalTrace, newIdempotencyKey} from './trace'
@@ -119,6 +120,31 @@ const fetchTianshuSi: typeof fetch = async (url, init) => {
 
 async function readTianshuSi<T>(actor: CatalogActor, path: string, signal?: AbortSignal): Promise<T> {
   const grant = workspaceAuth.tianshu
+  if (isTianquanSessionActive() && actor.issuer === TIANQUAN_SESSION_ISSUER && !grant.isConfigured()) {
+    const token = readTianquanAccessToken()
+    if (!token) {
+      throw new GatewayApiError(401, 'TIANSHU_SI_AUTHORIZATION_REQUIRED', '请先登录星垣工作台')
+    }
+    const response = await fetchTianshuSi(`/tianshu${path}`, {
+      signal,
+      credentials: 'same-origin',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+        'X-Egon-Tianshu-Tenant': encodeURIComponent(actor.tenantId),
+      },
+    })
+    if (!response.ok) {
+      throw new GatewayApiError(
+        response.status,
+        `HTTP_${response.status}`,
+        `天枢 SI 目录请求失败 (HTTP ${response.status})`,
+      )
+    }
+    const result = (await response.json()) as T & {success?: boolean}
+    if (result?.success !== true) throw invalidSiResponse()
+    return result
+  }
   const request = grant.context.capture(signal)
   const identity = await grant.identity()
   request.assertCurrent()

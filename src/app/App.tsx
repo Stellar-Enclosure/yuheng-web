@@ -9,9 +9,9 @@ import {
 } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {usePermission} from '@stellar-enclosure/stellar-enclosure-web-shared/react-permissions'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {ConfigProvider, Result} from 'antd'
+import {Alert, Button, ConfigProvider, Result} from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode} from 'react'
 import {createBrowserRouter, createMemoryRouter, Navigate, Outlet, RouterProvider} from 'react-router-dom'
 import {CapabilityProvider, type Capability} from './capabilities'
 import {AuthProvider, useAuth} from '../auth/AuthContext'
@@ -36,77 +36,125 @@ if (!configuredBase.startsWith('/') || configuredBase.startsWith('//')
 }
 const basePath = configuredBase === '/' ? '/' : configuredBase.replace(/\/?$/, '/')
 
-const DashboardPage = lazy(() =>
+const CHUNK_RELOAD_STORAGE_KEY = 'yuheng.chunk_reload_at'
+const CHUNK_RELOAD_COOLDOWN_MS = 15_000
+
+function isChunkLoadFailure(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '')
+  return /Failed to fetch dynamically imported module|Importing a module script failed|ChunkLoadError|Loading chunk [\w-]+ failed/i.test(message)
+}
+
+function lazyWithChunkRecovery<T extends ComponentType<object>>(
+  loader: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    try {
+      return await loader()
+    } catch (error) {
+      if (typeof window !== 'undefined' && isChunkLoadFailure(error)) {
+        try {
+          const lastReload = Number(window.sessionStorage.getItem(CHUNK_RELOAD_STORAGE_KEY) ?? '0')
+          const now = Date.now()
+          if (!Number.isFinite(lastReload) || now - lastReload > CHUNK_RELOAD_COOLDOWN_MS) {
+            window.sessionStorage.setItem(CHUNK_RELOAD_STORAGE_KEY, String(now))
+            window.location.reload()
+            return await new Promise<{ default: T }>(() => {})
+          }
+        } catch {
+          // Ignore sessionStorage errors and surface RouteErrorAlert
+        }
+      }
+      throw error
+    }
+  })
+}
+
+const RouteErrorAlert = () => (
+  <Alert
+    type="error"
+    showIcon
+    style={{ margin: 16 }}
+    title="页面资源加载失败"
+    description="前端静态资源可能已更新或网络连接中断，请重新加载当前页面。"
+    action={(
+      <Button size="small" type="primary" onClick={() => window.location.reload()}>
+        重新加载
+      </Button>
+    )}
+  />
+)
+
+const DashboardPage = lazyWithChunkRecovery(() =>
   import('../features/dashboard/DashboardPage').then((module) => ({
     default: module.DashboardPage,
   })),
 )
-const GatewayGroupsPage = lazy(() =>
+const GatewayGroupsPage = lazyWithChunkRecovery(() =>
   import('../features/gateway-groups/GatewayGroupsPage').then((module) => ({
     default: module.GatewayGroupsPage,
   })),
 )
-const GatewayGroupDetailPage = lazy(() =>
+const GatewayGroupDetailPage = lazyWithChunkRecovery(() =>
   import('../features/gateway-groups/GatewayGroupDetailPage').then((module) => ({
     default: module.GatewayGroupDetailPage,
   })),
 )
-const CatalogPage = lazy(() =>
+const CatalogPage = lazyWithChunkRecovery(() =>
   import('../features/interface-catalog/CatalogPage').then((module) => ({
     default: module.CatalogPage,
   })),
 )
-const OperationPage = lazy(() =>
+const OperationPage = lazyWithChunkRecovery(() =>
   import('../features/interface-catalog/OperationPage').then((module) => ({
     default: module.OperationPage,
   })),
 )
-const DraftPage = lazy(() =>
+const DraftPage = lazyWithChunkRecovery(() =>
   import('../features/draft/DraftPage').then((module) => ({
     default: module.DraftPage,
   })),
 )
-const ReleasesPage = lazy(() =>
+const ReleasesPage = lazyWithChunkRecovery(() =>
   import('../features/releases/ReleasesPage').then((module) => ({
     default: module.ReleasesPage,
   })),
 )
-const ReleaseDetailPage = lazy(() =>
+const ReleaseDetailPage = lazyWithChunkRecovery(() =>
   import('../features/releases/ReleaseDetailPage').then((module) => ({
     default: module.ReleaseDetailPage,
   })),
 )
-const TracesPage = lazy(() =>
+const TracesPage = lazyWithChunkRecovery(() =>
   import('../features/observability/TracesPage').then((module) => ({
     default: module.TracesPage,
   })),
 )
-const AuditPage = lazy(() =>
+const AuditPage = lazyWithChunkRecovery(() =>
   import('../features/audit/AuditPage').then((module) => ({
     default: module.AuditPage,
   })),
 )
-const ApplicationsPage = lazy(() =>
+const ApplicationsPage = lazyWithChunkRecovery(() =>
   import('../features/applications/ApplicationsPage').then((module) => ({
     default: module.ApplicationsPage,
   })),
 )
-const OpenApiSyncPage = lazy(() =>
+const OpenApiSyncPage = lazyWithChunkRecovery(() =>
   import('../features/openapi/OpenApiSyncPage').then((module) => ({
     default: module.OpenApiSyncPage,
   })),
 )
-const McpServersPage = lazy(() =>
+const McpServersPage = lazyWithChunkRecovery(() =>
   import('../features/mcp/McpServersPage').then((module) => ({
     default: module.McpServersPage,
   })),
 )
-const McpServerWorkbenchPage = lazy(() =>
+const McpServerWorkbenchPage = lazyWithChunkRecovery(() =>
   import('../features/mcp/McpServerWorkbenchPage').then((module) => ({
     default: module.McpServerWorkbenchPage,
   })),
 )
-const LlmConfigurationPage = lazy(() =>
+const LlmConfigurationPage = lazyWithChunkRecovery(() =>
   import('../features/llm/LlmConfigurationPage').then((module) => ({
     default: module.LlmConfigurationPage,
   })),
@@ -156,7 +204,7 @@ const standaloneRoutes = [
     {
       path: '/',
       element: <AdminLayout><RequireAuth><Outlet /></RequireAuth></AdminLayout>,
-      errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
+      errorElement: <RouteErrorAlert />,
       children: [
         {index: true, element: <Navigate replace to="/dashboard" />},
         ...businessChildren,
@@ -206,11 +254,31 @@ function YuhengWorkbenchBridge({
   ) => Promise<BridgeResult> | BridgeResult
   requestNavRef: {current: NavigationRequestFn | null}
 }) {
-  const {loading, authorization, error, permissionExpired} = useAuth()
+  const {loading, authorization, error, permissionExpired, refreshAuthorization} = useAuth()
   const permission = usePermission(authorization?.snapshot ?? null, authorization?.binding ?? null)
   const authorized = authorization?.snapshot.catalogScope.applicationCode === 'yuheng'
+  const [autoRetryAttempt, setAutoRetryAttempt] = useState(0)
+  const maxAutoRetries = 3
 
-  const status: AppCatalogStatus = loading || permissionExpired
+  useEffect(() => {
+    if (authorized || loading || permissionExpired || !error || autoRetryAttempt >= maxAutoRetries) {
+      return
+    }
+    const delays = [300, 800, 1500]
+    const delayMs = delays[autoRetryAttempt] ?? 1500
+    const timer = window.setTimeout(() => {
+      setAutoRetryAttempt((prev) => prev + 1)
+      void refreshAuthorization().then(
+        () => setAutoRetryAttempt(0),
+        () => undefined,
+      )
+    }, delayMs)
+    return () => window.clearTimeout(timer)
+  }, [authorized, autoRetryAttempt, error, loading, permissionExpired, refreshAuthorization])
+
+  const retrying = !loading && !authorized && Boolean(error) && autoRetryAttempt < maxAutoRetries
+
+  const status: AppCatalogStatus = loading || permissionExpired || retrying
     ? 'authorizing'
     : authorized
       ? 'ready'
@@ -264,7 +332,7 @@ const createWorkbenchRoutes = (
           {
             path: '/',
             element: <AdminLayout><RequireAuth><Outlet /></RequireAuth></AdminLayout>,
-            errorElement: <Result status="error" title="页面加载失败" subTitle="请返回上一页或刷新。" />,
+            errorElement: <RouteErrorAlert />,
             children: [
               {index: true, element: <Navigate replace to="/dashboard" />},
               {path: 'workbench', element: <Navigate replace to="/dashboard" />},

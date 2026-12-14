@@ -33,6 +33,7 @@ import { useCapability } from '../../app/capabilities'
 import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
+import { useGlobalAlertSync } from '../../components/GlobalAlertCenter'
 import { useGatewayScopeBindings } from '../../hooks/useGatewayScopeBindings'
 import { readScopeSearchParams, writeScopeSearchParams } from '../../hooks/scopeSearchParams'
 
@@ -150,6 +151,19 @@ export const ApplicationsPage = () => {
       )
     },
   })
+
+  const openApiSyncAlert = useGlobalAlertSync(
+    'applications-openapi-sync-error',
+    openapiSync.error
+      ? {
+          type: 'warning',
+          title: 'OpenAPI 同步状态暂不可用',
+          description: <QueryFailure error={openapiSync.error} />,
+          retryLabel: '重试',
+          onRetry: () => void openapiSync.refetch(),
+        }
+      : null,
+  )
 
   const filteredApplications = useMemo(() => {
     const list = applications.data ?? []
@@ -347,16 +361,7 @@ export const ApplicationsPage = () => {
         </Typography.Title>
       )}
       {scopeFilter.errorAlert}
-      {openapiSync.error && (
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 8, flex: '0 0 auto' }}
-          title="OpenAPI 同步状态暂不可用"
-          description={<QueryFailure error={openapiSync.error} />}
-          action={<Button size="small" onClick={() => void openapiSync.refetch()}>重试</Button>}
-        />
-      )}
+      {openApiSyncAlert}
       <WorkspaceList
         ariaLabel="Application / Credential"
         preserveTableOnEmpty

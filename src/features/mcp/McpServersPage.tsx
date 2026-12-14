@@ -270,17 +270,19 @@ export const McpServersPage = () => {
               onChange: (next) => setPagination({ groupId, page: next }),
             }}
             table={!canReadCatalog ? (
-              <div style={{ padding: 16 }}>
-                <Space direction="vertical">
-                  <Typography.Text type="secondary">
-                    {authorization.configured ? '授权后可选择天枢已发布的 MCP 版本。' : '当前部署未配置天枢目录访问。'}
-                  </Typography.Text>
-                  {authorization.error && <Alert type="warning" title={authorization.error} />}
-                  {authorization.error && authorization.standalone && (
-                    <a href={authorization.standalone} target="_blank" rel="noreferrer">打开独立玉衡入口</a>
-                  )}
-                </Space>
-              </div>
+              <Alert
+                type={authorization.error ? 'warning' : 'info'}
+                showIcon
+                style={{ margin: 12 }}
+                title={authorization.error ?? (authorization.configured ? '授权后可选择天枢已发布的 MCP 版本。' : '当前部署未配置天枢目录访问。')}
+                action={
+                  authorization.error && authorization.standalone ? (
+                    <Button size="small" type="link" href={authorization.standalone} target="_blank" rel="noreferrer">
+                      打开独立玉衡入口
+                    </Button>
+                  ) : undefined
+                }
+              />
             ) : (
               <WorkspaceTable<TianshuMcpResource>
                 rowKey="id"

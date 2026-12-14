@@ -35,6 +35,7 @@ import {
   type LlmModelRoute,
 } from '../../api/llm'
 import { useCapability } from '../../app/capabilities'
+import { useGlobalAlertSync } from '../../components/GlobalAlertCenter'
 import { EmptyBlock, LoadingBlock, QueryFailure } from '../../components/QueryState'
 
 const isForbidden = (error: unknown): boolean =>
@@ -263,6 +264,37 @@ export const LlmConfigurationPage = () => {
     pendingMutation: saveChannel.isPending || toggleChannel.isPending || saveModel.isPending,
   })
 
+  const tab = searchParams.get('tab') ?? 'channels'
+  const channelError = saveChannel.error ?? toggleChannel.error
+  const channelSaveAlert = useGlobalAlertSync(
+    'llm-channel-save-error',
+    tab === 'channels' && channelError
+      ? {
+          type: 'error',
+          title: channelError instanceof Error ? channelError.message : '保存渠道失败',
+          description: isConflict(channelError)
+            ? '渠道版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
+            : undefined,
+          retryLabel: '刷新比较',
+          onRetry: () => void channels.refetch(),
+        }
+      : null,
+  )
+  const modelSaveAlert = useGlobalAlertSync(
+    'llm-model-save-error',
+    tab !== 'channels' && saveModel.isError
+      ? {
+          type: 'error',
+          title: saveModel.error instanceof Error ? saveModel.error.message : '保存模型失败',
+          description: isConflict(saveModel.error)
+            ? '模型版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
+            : undefined,
+          retryLabel: '刷新比较',
+          onRetry: () => void models.refetch(),
+        }
+      : null,
+  )
+
   const listError = channels.error ?? models.error
   if (channels.isLoading || models.isLoading) return <LoadingBlock />
   if (!channels.data || !models.data) {
@@ -273,8 +305,6 @@ export const LlmConfigurationPage = () => {
     }} />
   }
 
-  const tab = searchParams.get('tab') ?? 'channels'
-  const channelError = saveChannel.error ?? toggleChannel.error
   const editingEmbedding = modelDraft.original?.kind === 'EMBEDDING'
 
   return (
@@ -313,18 +343,7 @@ export const LlmConfigurationPage = () => {
       />
       {tab === 'channels' ? (
         <>
-          {channelError && (
-            <Alert
-              type="error"
-              showIcon
-              style={{ marginBottom: 8, flex: '0 0 auto' }}
-              title={channelError instanceof Error ? channelError.message : '保存渠道失败'}
-              description={isConflict(channelError)
-                ? '渠道版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
-                : undefined}
-              action={<Button size="small" onClick={() => void channels.refetch()}>刷新比较</Button>}
-            />
-          )}
+          {channelSaveAlert}
           <WorkspaceList
             ariaLabel="渠道配置"
             preserveTableOnEmpty
@@ -520,18 +539,7 @@ export const LlmConfigurationPage = () => {
         </>
       ) : (
         <>
-          {saveModel.isError && (
-            <Alert
-              type="error"
-              showIcon
-              style={{ marginBottom: 8, flex: '0 0 auto' }}
-              title={saveModel.error instanceof Error ? saveModel.error.message : '保存模型失败'}
-              description={isConflict(saveModel.error)
-                ? '模型版本已被他人推进：你的输入已保留，请刷新比较后再提交。'
-                : undefined}
-              action={<Button size="small" onClick={() => void models.refetch()}>刷新比较</Button>}
-            />
-          )}
+          {modelSaveAlert}
           <WorkspaceList
             ariaLabel="模型映射"
             preserveTableOnEmpty

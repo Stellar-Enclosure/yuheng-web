@@ -24,6 +24,7 @@ import {Outlet, useNavigate} from 'react-router-dom'
 import {version} from '../../package.json'
 import {useAuth} from '../auth/AuthContext'
 import {type Capability} from '../app/capabilities'
+import {GlobalAlertHost, GlobalAlertProvider} from '../components/GlobalAlertCenter'
 
 // 平台自己的导航树，由 capability 递归剪枝后交给 shared 左侧树。
 interface GatewayNavItem {
@@ -138,6 +139,13 @@ export const AdminLayout = ({children}: PropsWithChildren) => {
     ? {...config, hideHeader: true, hideFooter: true}
     : config
 
+  const innerContent = (
+    <GlobalAlertProvider>
+      <GlobalAlertHost />
+      {content}
+    </GlobalAlertProvider>
+  )
+
   if (workbenchEmbedded) {
     return (
       <div
@@ -154,14 +162,14 @@ export const AdminLayout = ({children}: PropsWithChildren) => {
           boxSizing: 'border-box',
         }}
       >
-        {content}
+        {innerContent}
       </div>
     )
   }
 
   return (
     <EnterpriseLayout config={layoutConfig}>
-      {content}
+      {innerContent}
     </EnterpriseLayout>
   )
 }

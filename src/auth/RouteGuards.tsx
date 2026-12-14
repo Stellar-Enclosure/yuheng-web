@@ -1,4 +1,4 @@
-import {Result, Spin} from 'antd'
+import {Alert, Result, Spin} from 'antd'
 import {Navigate, useLocation} from 'react-router-dom'
 import type {PropsWithChildren} from 'react'
 import {useAuth} from './AuthContext'
@@ -10,7 +10,18 @@ import {type Capability, useCapability} from '../app/capabilities'
 export const RequireAuth = ({ children }: PropsWithChildren) => {
   const auth = useAuth()
   const location = useLocation()
-  if (auth.loading) return <div role="status" aria-live="polite" style={{padding: 24}}><Spin description="校验登录态" /></div>
+  if (auth.loading) {
+    return (
+      <Alert
+        role="status"
+        aria-live="polite"
+        type="info"
+        showIcon
+        icon={<Spin size="small" />}
+        title="校验登录态"
+      />
+    )
+  }
   if (!auth.authorization) {
     if (workspaceAuth[auth.workspace].isEmbedded()) return <LoginPage />
     return <Navigate replace to={workspaceLoginPath(auth.workspace)} state={{ from: location.pathname }} />

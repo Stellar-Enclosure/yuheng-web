@@ -571,7 +571,14 @@ export const CatalogPage = () => {
               </>
             )}
           </Form.Item>
-          <Form.Item name="providerServiceName" label="Provider Service" rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item
+            name="providerServiceName"
+            label="Provider Service"
+            extra="填写集群内 HTTP Service 名称（支持 service[:port]，默认 8080）"
+            rules={[{ required: true }]}
+          >
+            <Input placeholder="如 yaoguang-public:80 或 tianshu-admin-http:18080" />
+          </Form.Item>
           <Form.Item name="group" label="Group"><Input /></Form.Item>
           <Form.Item name="version" label="Version"><Input /></Form.Item>
           <Form.Item name="transport" label="Transport"><Input /></Form.Item>
