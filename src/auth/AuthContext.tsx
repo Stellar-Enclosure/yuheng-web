@@ -14,7 +14,6 @@ import {
 } from './authTransport'
 import {
   ensureTianquanAccessToken,
-  isTianquanSessionSnapshot,
   TIANQUAN_SESSION_ISSUER,
   TIANQUAN_YUHENG_PERMS,
 } from './tianquanSession'
@@ -348,14 +347,9 @@ function useSecondaryResourceGrant(resource: 'mcp-runtime' | 'tianshu', label: s
       if (!controller.signal.aborted) setPending(false)
     }
   }
-  const tianquanCatalogBridge = resource === 'tianshu'
-    && isTianquanSessionSnapshot(authorization?.snapshot)
-    && !grant.isConfigured()
-  const hasScope = (scope: string) => Boolean(
-    authorization && (tianquanCatalogBridge || grant.hasScope(scope)),
-  )
+  const hasScope = (scope: string) => Boolean(authorization && grant.hasScope(scope))
   return {actor: authorization?.identity, epoch, hasScope, authorize, pending, error, embedded,
-    configured: tianquanCatalogBridge || grant.isConfigured(), standalone: workspaceAuth.yuheng.standaloneUrl()}
+    configured: grant.isConfigured(), standalone: workspaceAuth.yuheng.standaloneUrl()}
 }
 
 export const useMcpRuntimeGrant = () => useSecondaryResourceGrant('mcp-runtime', ' MCP 执行')

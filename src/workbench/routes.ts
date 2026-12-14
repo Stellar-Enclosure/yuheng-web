@@ -202,9 +202,8 @@ export const buildYuhengCatalogPages = (
 ): AppPageDescriptor[] => {
   const descriptors: AppPageDescriptor[] = []
   for (const route of yuhengWorkbenchRoutes) {
-    if (!route.menuResourceKey) continue
     if (route.groupKey && !allowsResourceKey(permission, route.groupKey)) continue
-    if (!allowsResourceKey(permission, route.menuResourceKey)) continue
+    if (route.menuResourceKey && !allowsResourceKey(permission, route.menuResourceKey)) continue
     if (!canAccessYuhengRoute(permission, route)) continue
     descriptors.push({
       pageId: route.pageId,

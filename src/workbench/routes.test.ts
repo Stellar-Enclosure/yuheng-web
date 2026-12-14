@@ -169,7 +169,7 @@ describe('yuhengWorkbenchRoutes', () => {
     expect(matchYuhengRoute('/non-existent-yuheng-route')).toBeNull()
   })
 
-  it('filters catalog pages by group and menu capabilities and never elevates page permissions from menu access', () => {
+  it('filters catalog pages by group, menu, and page capabilities while keeping parameterized detail routes addressable', () => {
     const readOnly = makeChecker(['yuheng:read'])
     const readCatalog = buildYuhengCatalogPages(readOnly)
     const patterns = readCatalog.map((page) => page.pattern)
@@ -178,14 +178,23 @@ describe('yuhengWorkbenchRoutes', () => {
       '/yuheng-groups',
       '/applications',
       '/openapi-sync',
+      '/yuheng-groups/:groupId/overview',
+      '/yuheng-groups/:groupId/draft/routes',
+      '/yuheng-groups/:groupId/draft/policies',
+      '/yuheng-groups/:groupId/releases',
+      '/yuheng-groups/:groupId/releases/:releaseId',
       '/interface-catalog',
+      '/applications/:applicationId/catalog',
+      '/operations/:operationId',
       '/observability/traces',
       '/audit',
     ])
     expect(patterns).not.toContain('/mcp/servers')
+    expect(patterns).not.toContain('/mcp/servers/:groupId/:serverId')
     expect(patterns).not.toContain('/llm/configuration')
-    expect(patterns).not.toContain('/yuheng-groups/:groupId/overview')
-    expect(patterns).not.toContain('/operations/:operationId')
+    expect(readCatalog.find((page) => page.pattern === '/yuheng-groups/:groupId/overview')?.identityParams).toEqual([
+      'groupId',
+    ])
 
     const emptyCatalog = buildYuhengCatalogPages(makeChecker([]))
     expect(emptyCatalog).toEqual([])
