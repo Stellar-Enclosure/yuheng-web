@@ -1,9 +1,10 @@
-import { PlusOutlined, ReloadOutlined } from '@ant-design/icons'
+import { DownloadOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons'
 import { WorkspaceList, WorkspaceTable, useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import { useWritableFields } from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
+  Dropdown,
   Form,
   Input,
   Modal,
@@ -32,6 +33,7 @@ import { EmptyBlock, LoadingBlock, QueryFailure } from '../../components/QuerySt
 import { useGatewayScopeFilterItems } from '../../components/GatewayScopeFilter'
 import { readScopeSearchParams } from '../../hooks/scopeSearchParams'
 import { useCapability } from '../../app/capabilities'
+import { exportCatalogDocumentFile, type CatalogDocFormat } from './catalogDocExport'
 
 type HierarchyFormValues = {
   applicationId: string
@@ -289,6 +291,8 @@ export const CatalogPage = () => {
   }
 
   const [viewMode, setViewMode] = useState<'table' | 'tree'>('table')
+  const [selectedOperationIds, setSelectedOperationIds] = useState<string[]>([])
+  const [exportingFormat, setExportingFormat] = useState<CatalogDocFormat | null>(null)
   const [hierarchyOpen, setHierarchyOpen] = useState(false)
   const [operationOpen, setOperationOpen] = useState(false)
   const [hierarchyForm] = Form.useForm<HierarchyFormValues>()
@@ -467,6 +471,7 @@ export const CatalogPage = () => {
     + (effectiveDraft.scope.appCode ? 1 : 0)
 
   const applySearch = () => {
+    setSelectedOperationIds([])
     const trimmedKeyword = effectiveDraft.keyword.trim()
     const nextParams = buildCatalogSearchParams({
       applicationIds: effectiveDraft.applicationIds,
@@ -497,6 +502,7 @@ export const CatalogPage = () => {
   }
 
   const resetSearch = () => {
+    setSelectedOperationIds([])
     const emptyCommitted = parseCommittedQuery(new URLSearchParams())
     setDraft(toDraft(emptyCommitted))
     if (routeApplicationId && !embedded) {
@@ -539,6 +545,57 @@ export const CatalogPage = () => {
       hierarchyForm.setFieldsValue({ applicationId: singleSelected })
     }
     setHierarchyOpen(true)
+  }
+
+  const buildFilterSummaryText = (): string => {
+    const parts: string[] = []
+    if (selectedOperationIds.length > 0) {
+      parts.push(`勾选接口 ${selectedOperationIds.length} 项`)
+    }
+    if (committed.applicationIds.length > 0) {
+      const names = committed.applicationIds.map(
+        (id) => applicationsById.get(id)?.applicationCode ?? id,
+      )
+      parts.push(`应用=${names.join(', ')}`)
+    }
+    if (committed.scope.bizCode) parts.push(`业务域=${committed.scope.bizCode}`)
+    if (committed.scope.namespace) parts.push(`命名空间=${committed.scope.namespace}`)
+    if (committed.scope.env) parts.push(`环境=${committed.scope.env}`)
+    if (committed.scope.appCode) parts.push(`应用编码=${committed.scope.appCode}`)
+    if (committed.sourceType !== 'ALL') parts.push(`来源=${committed.sourceType}`)
+    if (committed.protocol !== 'ALL') parts.push(`协议=${committed.protocol}`)
+    if (committed.keyword) parts.push(`关键字="${committed.keyword}"`)
+    return parts.length > 0 ? parts.join(' · ') : '全部应用（无过滤条件）'
+  }
+
+  const handleExportDocument = async (format: CatalogDocFormat) => {
+    if (exportingFormat) return
+    setExportingFormat(format)
+    try {
+      const entries = await gatewayApi.catalogExportOperations({
+        applicationIds: queryParams.applicationIds,
+        operationIds: selectedOperationIds.length > 0 ? selectedOperationIds : undefined,
+        bizCode: queryParams.bizCode,
+        namespace: queryParams.namespace,
+        env: queryParams.env,
+        appCode: queryParams.appCode,
+        keyword: queryParams.keyword,
+        sourceType: queryParams.sourceType,
+        protocol: queryParams.protocol,
+      })
+      if (entries.length === 0) {
+        void message.warning('当前筛选范围没有可导出的接口定义')
+        return
+      }
+      const result = await exportCatalogDocumentFile(entries, format, {
+        filterSummary: buildFilterSummaryText(),
+      })
+      void message.success(`已导出 ${result.count} 个接口文档（${result.filename}）`)
+    } catch (error) {
+      void message.error(error instanceof Error ? error.message : '导出接口文档失败')
+    } finally {
+      setExportingFormat(null)
+    }
   }
 
   const isQueryFetching =
@@ -646,6 +703,29 @@ export const CatalogPage = () => {
               >
                 新建业务域 / 实体域 / 接口组
               </Button>
+              <Dropdown
+                trigger={['click']}
+                disabled={Boolean(exportingFormat)}
+                menu={{
+                  items: [
+                    { key: 'markdown', label: '导出 Markdown (.md)' },
+                    { key: 'docx', label: '导出 Word (.docx)' },
+                    { key: 'pdf', label: '导出 PDF (.pdf)' },
+                  ],
+                  onClick: ({ key }) => {
+                    void handleExportDocument(key as CatalogDocFormat)
+                  },
+                }}
+              >
+                <Button
+                  icon={<DownloadOutlined aria-hidden="true" />}
+                  loading={Boolean(exportingFormat)}
+                >
+                  {selectedOperationIds.length > 0
+                    ? `导出文档 (已选 ${selectedOperationIds.length} 项)`
+                    : '导出文档'}
+                </Button>
+              </Dropdown>
               <Button
                 icon={<ReloadOutlined aria-hidden="true" />}
                 loading={isQueryFetching}
@@ -698,6 +778,13 @@ export const CatalogPage = () => {
             loading={catalog.isLoading}
             locale={{ emptyText: '当前作用域没有接口定义' }}
             dataSource={catalog.data?.items ?? []}
+            rowSelection={{
+              selectedRowKeys: selectedOperationIds,
+              preserveSelectedRowKeys: true,
+              onChange: (keys) => {
+                setSelectedOperationIds(keys.map(String))
+              },
+            }}
             columns={[
               {
                 title: '应用',

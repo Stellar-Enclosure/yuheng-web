@@ -6,6 +6,7 @@ import {createLogicalTrace, type LogicalTrace, newIdempotencyKey} from './trace'
 import type {
     Application,
     AuditEntry,
+    CatalogExportOperation,
     CatalogOperationItem,
     CatalogQueryParams,
     CatalogTree,
@@ -74,6 +75,10 @@ const withCatalogQuery = (
   for (const rawId of query.applicationIds ?? []) {
     const id = rawId.trim()
     if (id) params.append('applicationIds', id)
+  }
+  for (const rawOpId of query.operationIds ?? []) {
+    const opId = rawOpId.trim()
+    if (opId) params.append('operationIds', opId)
   }
   const scalarFields: Array<[string, string | undefined]> = [
     ['bizCode', query.bizCode],
@@ -281,6 +286,14 @@ export const gatewayApi = {
   ) =>
     apiRequest<CatalogTree[]>(
       withCatalogQuery(`${admin}/catalog/trees`, query, false),
+      { signal },
+    ),
+  catalogExportOperations: (
+    query: Omit<CatalogQueryParams, 'page' | 'size'> = {},
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<CatalogExportOperation[]>(
+      withCatalogQuery(`${admin}/catalog/export-operations`, query, false),
       { signal },
     ),
   createManualInterfaceGroup: (

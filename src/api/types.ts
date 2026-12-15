@@ -113,11 +113,18 @@ export type CatalogOperationItem = {
 
 export type CatalogQueryParams = Partial<Scope> & {
   applicationIds?: readonly string[]
+  operationIds?: readonly string[]
   keyword?: string
   sourceType?: string
   protocol?: string
   page?: number
   size?: number
+}
+
+export type CatalogExportOperation = {
+  item: CatalogOperationItem
+  providerServiceIdentity: Record<string, unknown>
+  definition: OperationDefinition | null
 }
 
 export type OperationDefinition = {

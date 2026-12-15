@@ -291,4 +291,65 @@ describe('CatalogPage multi-application query params and search/reset buttons', 
     )
     expect(screen.getByTestId('location-search').textContent).toBe('')
   })
+
+  it('exports interface documentation via catalogExportOperations when clicking 导出文档', async () => {
+    vi.spyOn(gatewayApi, 'scopes').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'applications').mockResolvedValue(appsFixture)
+    vi.spyOn(gatewayApi, 'catalog').mockResolvedValue({
+      items: operationItemsFixture,
+      page: 1,
+      size: 20,
+      total: operationItemsFixture.length,
+    })
+    const exportSpy = vi.spyOn(gatewayApi, 'catalogExportOperations').mockResolvedValue([
+      {
+        item: operationItemsFixture[0]!,
+        providerServiceIdentity: { serviceName: 'yuheng-admin:8080' },
+        definition: {
+          id: 'def-501',
+          operationId: '501',
+          definitionVersion: 1,
+          definitionSha256: 'sha',
+          summary: '查询接口目录',
+          tags: [],
+          requestSchema: {},
+          responseSchema: {},
+          errorSchema: [],
+          attributes: { httpMethod: 'GET', path: '/api/v1/yuheng/admin/catalog' },
+          externalAccessible: true,
+          createdAt: '2026-12-15T08:00:00Z',
+          createdBy: 'system',
+        },
+      },
+    ])
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:yuheng-doc')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={['/interface-catalog?applicationIds=101&keyword=catalog']}>
+          <Routes>
+            <Route path="/interface-catalog" element={<CatalogPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => expect(screen.getByText('GET /api/v1/yuheng/admin/catalog')).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: /导出文档/ }))
+    await waitFor(() => expect(screen.getByText('导出 Markdown (.md)')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('导出 Markdown (.md)'))
+
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledTimes(1))
+    expect(exportSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        applicationIds: ['101'],
+        keyword: 'catalog',
+      }),
+    )
+    expect(createObjectUrlSpy).toHaveBeenCalledTimes(1)
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+  })
 })

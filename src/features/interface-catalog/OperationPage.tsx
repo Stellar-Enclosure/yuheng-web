@@ -1,3 +1,4 @@
+import { DownloadOutlined } from '@ant-design/icons'
 import { useEmbeddedWorkbench } from '@stellar-enclosure/stellar-enclosure-web-shared'
 import {useWritableFields} from '../../permissions/FieldCatalog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -7,6 +8,7 @@ import {
   Card,
   Checkbox,
   Descriptions,
+  Dropdown,
   Form,
   Input,
   Modal,
@@ -28,6 +30,11 @@ import { JsonPanel } from '../../components/JsonPanel'
 import { LoadingBlock, QueryFailure } from '../../components/QueryState'
 import { StatusTag } from '../../components/StatusTag'
 import { sanitizeForDisplay } from '../observability/sanitize'
+import {
+  exportCatalogDocumentFile,
+  toExportOperationFromDetail,
+  type CatalogDocFormat,
+} from './catalogDocExport'
 import { SchemaPanel } from './SchemaPanel'
 
 const OPENAPI_SOURCE = 'OPENAPI31'
@@ -85,6 +92,7 @@ export const OperationPage = () => {
   const canWrite = useCapability('yuheng.button.OperationPage.canWrite') && canWriteFieldsWritable
   const [activeTab, setActiveTab] = useState('schema')
   const [downloadPending, setDownloadPending] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState<CatalogDocFormat | null>(null)
   const [actionError, setActionError] = useState<string>()
   const [metadataOpen, setMetadataOpen] = useState(false)
   const [definitionOpen, setDefinitionOpen] = useState(false)
@@ -149,6 +157,25 @@ export const OperationPage = () => {
   const current = definitions.find((definition) => definition.id === operation.currentDefinitionId)
     ?? definitions[0]
   const isManual = operation.sourceType === 'MANUAL'
+  const handleExportSingleOperation = async (format: CatalogDocFormat) => {
+    if (exportingFormat) return
+    setExportingFormat(format)
+    setActionError(undefined)
+    try {
+      const entry = toExportOperationFromDetail(query.data)
+      const safeName = operation.operationKey.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 60)
+      const result = await exportCatalogDocumentFile([entry], format, {
+        filenamePrefix: `yuheng-operation-${safeName}`,
+        title: `接口文档 · ${operation.methodIdentity}`,
+        filterSummary: `单接口导出 (${operation.operationKey})`,
+      })
+      void message.success(`已导出接口文档（${result.filename}）`)
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : '导出接口文档失败')
+    } finally {
+      setExportingFormat(null)
+    }
+  }
   const openMetadataEditor = () => {
     metadataForm.setFieldsValue({
       summary: current?.summary,
@@ -261,21 +288,44 @@ export const OperationPage = () => {
           <Descriptions.Item label="Lifecycle"><StatusTag status={operation.lifecycleStatus} /></Descriptions.Item>
           <Descriptions.Item label="Revision">{operation.revision}</Descriptions.Item>
         </Descriptions>
-        {isManual && canWrite && (
-          <Space wrap style={{ marginTop: 16 }}>
-            <Button onClick={openMetadataEditor}>编辑元数据</Button>
-            <Button onClick={openDefinitionEditor} disabled={!current}>编辑定义</Button>
-            <Popconfirm
-              title="确认废弃此 Operation？"
-              description="废弃操作将由服务端记录审计，不能通过此页面直接恢复。"
-              okText="确认废弃"
-              cancelText="取消"
-              onConfirm={() => deprecateMutation.mutate()}
+        <Space wrap style={{ marginTop: 16 }}>
+          <Dropdown
+            trigger={['click']}
+            disabled={Boolean(exportingFormat)}
+            menu={{
+              items: [
+                { key: 'markdown', label: '导出 Markdown (.md)' },
+                { key: 'docx', label: '导出 Word (.docx)' },
+                { key: 'pdf', label: '导出 PDF (.pdf)' },
+              ],
+              onClick: ({ key }) => {
+                void handleExportSingleOperation(key as CatalogDocFormat)
+              },
+            }}
+          >
+            <Button
+              icon={<DownloadOutlined aria-hidden="true" />}
+              loading={Boolean(exportingFormat)}
             >
-              <Button danger loading={deprecateMutation.isPending}>废弃 Operation</Button>
-            </Popconfirm>
-          </Space>
-        )}
+              导出接口文档
+            </Button>
+          </Dropdown>
+          {isManual && canWrite && (
+            <>
+              <Button onClick={openMetadataEditor}>编辑元数据</Button>
+              <Button onClick={openDefinitionEditor} disabled={!current}>编辑定义</Button>
+              <Popconfirm
+                title="确认废弃此 Operation？"
+                description="废弃操作将由服务端记录审计，不能通过此页面直接恢复。"
+                okText="确认废弃"
+                cancelText="取消"
+                onConfirm={() => deprecateMutation.mutate()}
+              >
+                <Button danger loading={deprecateMutation.isPending}>废弃 Operation</Button>
+              </Popconfirm>
+            </>
+          )}
+        </Space>
         {actionError && <Alert showIcon type="warning" title={actionError} style={{ marginTop: 16 }} />}
       </Card>
       {current && (
