@@ -279,6 +279,126 @@ describe('yuhengWorkbenchRoutes', () => {
     expect(notFound).toEqual({ ok: false, code: 'NOT_FOUND' })
     expect(QueryClientProvider).toBeDefined()
   })
+
+  it('keeps active page rendered when closing inactive sibling or child detail tabs and transitions cleanly on active close', async () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockImplementation(() => ({
+      matches: true,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+    vi.spyOn(gatewayApi, 'groups').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'catalog').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
+    vi.spyOn(gatewayApi, 'operation').mockResolvedValue({
+      operation: {
+        id: 'op-1001',
+        operationKey: 'orders.get',
+        methodIdentity: 'GET /orders/1001',
+        protocol: 'HTTP',
+        sourceType: 'MANUAL',
+        externalAccessible: true,
+        lifecycleStatus: 'ACTIVE',
+        revision: 1,
+        currentDefinitionId: 'def-1001',
+      },
+      definitions: [{
+        id: 'def-1001',
+        summary: 'Get order 1001',
+        tags: [],
+        requestSchema: {},
+        responseSchema: {},
+        errorSchema: [],
+        attributes: {},
+        externalAccessible: true,
+      }],
+    } as never)
+
+    const capturedPorts: WorkbenchPort[] = []
+    const host: WorkbenchHost = {
+      attach: (port) => {
+        capturedPorts.push(port)
+        return { ok: true }
+      },
+      reportCatalog: () => ({ ok: true }),
+      requestNavigation: () => ({ ok: true }),
+    }
+    ;(window as { $wujie?: unknown }).$wujie = { props: { embedded: true, workbenchHost: host } }
+    mockAuthState.authorization = authorizationFixture('yuheng', ['yuheng:read'])
+
+    const { App } = await import('../app/App')
+    const { container } = render(createElement(App))
+    await vi.waitFor(() => expect(capturedPorts.length).toBeGreaterThan(0))
+    const port = capturedPorts[0]!
+
+    // 1. Show parent list /yuheng-groups, then close an inactive child detail tab whose pageId starts with yuheng.page.yuheng.groups
+    expect(
+      await port.present({
+        mode: 'show',
+        navigationId: 1,
+        tabKey: '["yuheng","yuheng.page.yuheng.groups"]',
+        target: { path: '/yuheng-groups', search: '' },
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    await waitFor(() => expect(container.querySelector('[data-region="table"]')).toBeInTheDocument())
+
+    expect(
+      await port.present({
+        mode: 'close',
+        navigationId: 2,
+        tabKey: '["yuheng","yuheng.page.yuheng.groups.groupId.overview","grp-1"]',
+        guardRevision: 0,
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    expect(container.querySelector('[data-region="table"]')).toBeInTheDocument()
+
+    // 2. Show detail /operations/op-1001, then close an inactive sibling detail /operations/op-1002
+    expect(
+      await port.present({
+        mode: 'show',
+        navigationId: 3,
+        tabKey: '["yuheng","yuheng.page.operations.operationId","op-1001"]',
+        target: { path: '/operations/op-1001', search: '' },
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    await waitFor(() => expect(screen.getByText(/GET \/orders\/1001/)).toBeInTheDocument())
+
+    expect(
+      await port.present({
+        mode: 'close',
+        navigationId: 4,
+        tabKey: '["yuheng","yuheng.page.operations.operationId","op-1002"]',
+        guardRevision: 0,
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    expect(screen.getByText(/GET \/orders\/1001/)).toBeInTheDocument()
+
+    // 3. Close active detail tab /operations/op-1001, then immediately show /interface-catalog
+    expect(
+      await port.present({
+        mode: 'close',
+        navigationId: 5,
+        tabKey: '["yuheng","yuheng.page.operations.operationId","op-1001"]',
+        guardRevision: 0,
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    expect(
+      await port.present({
+        mode: 'show',
+        navigationId: 6,
+        tabKey: '["yuheng","yuheng.page.interface.catalog"]',
+        target: { path: '/interface-catalog', search: '' },
+        signal: new AbortController().signal,
+      }),
+    ).toEqual({ ok: true })
+    await waitFor(() => expect(container.querySelector('[data-region="table"]')).toBeInTheDocument())
+  })
 })
 
 describe('yuheng gateway, catalog, and release workbench views', () => {
