@@ -205,37 +205,71 @@ const installReadFixtures = async (page: Page) => {
     json(route, openApiFragment))
   await page.route(`**/api/v1/yuheng/admin/openapi/snapshots/${openApiSnapshot.snapshotId}/document`, (route) =>
     json(route, openApiSnapshot))
-  await page.route(`**/api/v1/yuheng/admin/applications/${application.id}/catalog`, (route) =>
-    json(route, {
-      applicationId: application.id,
-      businessDomains: [{
-        id: 'business-1',
-        code: 'sales',
-        displayName: 'Sales',
-        entityDomains: [{
-          id: 'entity-1',
-          code: 'order',
-          displayName: 'Order',
-          interfaceGroups: [{
-            id: 'group-1',
-            code: 'order-controller',
-            displayName: 'Order Controller',
-            sourceType: 'MANUAL',
-            operations: [],
-          }, {
-            id: 'interface-openapi',
-            code: 'orders-openapi',
-            displayName: 'Orders OpenAPI',
-            sourceType: 'OPENAPI31',
-            operations: [{
-              ...openApiOperation,
-              applicationId: application.id,
-              interfaceGroupId: 'interface-openapi',
-            }],
+  const catalogTreeFixture = {
+    applicationId: application.id,
+    businessDomains: [{
+      id: 'business-1',
+      code: 'sales',
+      displayName: 'Sales',
+      entityDomains: [{
+        id: 'entity-1',
+        code: 'order',
+        displayName: 'Order',
+        interfaceGroups: [{
+          id: 'group-1',
+          code: 'order-controller',
+          displayName: 'Order Controller',
+          sourceType: 'MANUAL',
+          operations: [],
+        }, {
+          id: 'interface-openapi',
+          code: 'orders-openapi',
+          displayName: 'Orders OpenAPI',
+          sourceType: 'OPENAPI31',
+          operations: [{
+            ...openApiOperation,
+            applicationId: application.id,
+            interfaceGroupId: 'interface-openapi',
           }],
         }],
       }],
-    }))
+    }],
+  }
+  await page.route('**/api/v1/yuheng/admin/catalog/trees*', (route) =>
+    json(route, [catalogTreeFixture]))
+  await page.route('**/api/v1/yuheng/admin/catalog*', (route) => {
+    if (new URL(route.request().url()).pathname.endsWith('/catalog/trees')) {
+      return json(route, [catalogTreeFixture])
+    }
+    return json(route, {
+      items: [{
+        id: openApiOperation.id,
+        applicationId: application.id,
+        bizCode: application.bizCode,
+        applicationCode: application.applicationCode,
+        applicationDisplayName: application.displayName,
+        env: application.env,
+        namespace: application.namespace,
+        businessCode: 'sales',
+        businessName: 'Sales',
+        entityCode: 'order',
+        entityName: 'Order',
+        interfaceGroupId: 'interface-openapi',
+        interfaceGroupCode: 'orders-openapi',
+        interfaceGroupName: 'Orders OpenAPI',
+        sourceType: 'OPENAPI31',
+        protocol: openApiOperation.protocol,
+        operationKey: openApiOperation.operationKey,
+        methodIdentity: openApiOperation.methodIdentity,
+        externalAccessible: openApiOperation.externalAccessible,
+        lifecycleStatus: openApiOperation.lifecycleStatus,
+        revision: openApiOperation.revision,
+      }],
+      page: 1,
+      size: 20,
+      total: 1,
+    })
+  })
   await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}/draft`, (route) =>
     json(route, emptyDraft))
   await page.route(`**/api/v1/yuheng/admin/yuheng-groups/${group.id}/draft/diff`, (route) =>

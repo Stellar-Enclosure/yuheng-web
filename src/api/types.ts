@@ -87,6 +87,39 @@ export type CatalogTree = {
   businessDomains: BusinessNode[]
 }
 
+export type CatalogOperationItem = {
+  id: string
+  applicationId: string
+  bizCode: string
+  applicationCode: string
+  applicationDisplayName: string
+  env: string
+  namespace: string
+  businessCode: string
+  businessName: string
+  entityCode: string
+  entityName: string
+  interfaceGroupId: string
+  interfaceGroupCode: string
+  interfaceGroupName: string
+  sourceType: GatewayOpenApiSourceType | string
+  protocol: 'HTTP' | 'RPC' | string
+  operationKey: string
+  methodIdentity: string
+  externalAccessible: boolean
+  lifecycleStatus: string
+  revision: number
+}
+
+export type CatalogQueryParams = Partial<Scope> & {
+  applicationIds?: readonly string[]
+  keyword?: string
+  sourceType?: string
+  protocol?: string
+  page?: number
+  size?: number
+}
+
 export type OperationDefinition = {
   id: string
   operationId: string

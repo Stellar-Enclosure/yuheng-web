@@ -6,6 +6,8 @@ import {createLogicalTrace, type LogicalTrace, newIdempotencyKey} from './trace'
 import type {
     Application,
     AuditEntry,
+    CatalogOperationItem,
+    CatalogQueryParams,
     CatalogTree,
     Credential,
     DraftMutationResult,
@@ -59,6 +61,37 @@ const withFilters = (
     const normalized = value.trim()
     if (normalized) params.set(key, normalized)
   })
+  const encoded = params.toString()
+  return encoded ? `${path}?${encoded}` : path
+}
+
+const withCatalogQuery = (
+  path: string,
+  query: CatalogQueryParams,
+  includePaging: boolean,
+): string => {
+  const params = new URLSearchParams()
+  for (const rawId of query.applicationIds ?? []) {
+    const id = rawId.trim()
+    if (id) params.append('applicationIds', id)
+  }
+  const scalarFields: Array<[string, string | undefined]> = [
+    ['bizCode', query.bizCode],
+    ['namespace', query.namespace],
+    ['env', query.env],
+    ['appCode', query.appCode],
+    ['keyword', query.keyword],
+    ['sourceType', query.sourceType && query.sourceType !== 'ALL' ? query.sourceType : undefined],
+    ['protocol', query.protocol && query.protocol !== 'ALL' ? query.protocol : undefined],
+  ]
+  for (const [key, value] of scalarFields) {
+    const normalized = value?.trim()
+    if (normalized) params.set(key, normalized)
+  }
+  if (includePaging) {
+    params.set('page', String(query.page ?? 1))
+    params.set('size', String(query.size ?? 20))
+  }
   const encoded = params.toString()
   return encoded ? `${path}?${encoded}` : path
 }
@@ -237,8 +270,19 @@ export const gatewayApi = {
       `${admin}/applications/${applicationId}/credentials/${keyId}/revoke`,
       { method: 'POST', idempotencyKey: newIdempotencyKey() },
     ),
-  catalog: (applicationId: string, signal?: AbortSignal) =>
-    apiRequest<CatalogTree>(`${admin}/applications/${applicationId}/catalog`, { signal }),
+  catalog: (query: CatalogQueryParams = {}, signal?: AbortSignal) =>
+    apiRequest<Page<CatalogOperationItem>>(
+      withCatalogQuery(`${admin}/catalog`, query, true),
+      { signal },
+    ),
+  catalogTrees: (
+    query: Omit<CatalogQueryParams, 'page' | 'size'> = {},
+    signal?: AbortSignal,
+  ) =>
+    apiRequest<CatalogTree[]>(
+      withCatalogQuery(`${admin}/catalog/trees`, query, false),
+      { signal },
+    ),
   createManualInterfaceGroup: (
     applicationId: string,
     hierarchy: {

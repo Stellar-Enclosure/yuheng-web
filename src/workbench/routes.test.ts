@@ -211,6 +211,18 @@ describe('yuhengWorkbenchRoutes', () => {
   it('preserves queryKeys on dashboard, catalog, mcp, llm, traces, and audit routes', () => {
     const full = makeChecker(['yuheng:read', 'yuheng:mcp:read', 'yuheng:llm:read'])
     const catalog = buildYuhengCatalogPages(full)
+    expect(catalog.find((p) => p.pattern === '/interface-catalog')?.queryKeys).toEqual([
+      'bizCode',
+      'namespace',
+      'env',
+      'appCode',
+      'applicationIds',
+      'keyword',
+      'sourceType',
+      'protocol',
+      'page',
+      'size',
+    ])
     expect(catalog.find((p) => p.pattern === '/mcp/servers')?.queryKeys).toEqual(['group', 'env', 'namespace'])
     expect(catalog.find((p) => p.pattern === '/llm/configuration')?.queryKeys).toEqual(['tab'])
     expect(catalog.find((p) => p.pattern === '/audit')?.queryKeys).toEqual([
@@ -466,6 +478,7 @@ describe('yuheng gateway, catalog, and release workbench views', () => {
     vi.spyOn(gatewayApi, 'draft').mockResolvedValue({ revision: 1, status: 'EDITABLE', routes: [], policies: [] } as never)
     vi.spyOn(gatewayApi, 'releases').mockResolvedValue([])
     vi.spyOn(gatewayApi, 'applications').mockResolvedValue([])
+    vi.spyOn(gatewayApi, 'catalog').mockResolvedValue({ items: [], page: 1, size: 20, total: 0 } as never)
     vi.spyOn(gatewayApi, 'openapiSyncStates').mockResolvedValue([])
 
     const listCases = [
